@@ -62,6 +62,29 @@ class DashXReactNative: RCTEventEmitter {
         DashX.screen(screenName, withData: data as? [String: Any])
     }
 
+    @objc(setCampaign:)
+    func setCampaign(_ campaign: NSDictionary) {
+        DashX.setCampaign(
+            source: campaign["source"] as? String,
+            medium: campaign["medium"] as? String,
+            name: campaign["name"] as? String,
+            term: campaign["term"] as? String,
+            content: campaign["content"] as? String
+        )
+    }
+
+    @objc(setCampaignFromUrl:)
+    func setCampaignFromUrl(_ url: String) {
+        if let url = URL(string: url) {
+            DashX.setCampaign(from: url)
+        }
+    }
+
+    @objc
+    func clearCampaign() {
+        DashX.clearCampaign()
+    }
+
     @objc(fetchRecord:options:resolve:reject:)
     func fetchRecord(_ urn: String, options: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         let options = options as? NSDictionary

@@ -123,6 +123,25 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
         DashX.screen(screenName, screenData)
     }
 
+    fun setCampaign(campaign: ReadableMap) {
+        fun value(key: String) = if (campaign.hasKey(key) && !campaign.isNull(key)) campaign.getString(key) else null
+        DashX.setCampaign(
+            source = value("source"),
+            medium = value("medium"),
+            name = value("name"),
+            term = value("term"),
+            content = value("content")
+        )
+    }
+
+    fun setCampaignFromUrl(url: String) {
+        DashX.setCampaignFromUrl(url)
+    }
+
+    fun clearCampaign() {
+        DashX.clearCampaign()
+    }
+
     fun fetchRecord(urn: String, options: ReadableMap?, promise: Promise) {
         val preview = options?.getBooleanIfPresent("preview")
         val language = options?.getStringIfPresent("language")

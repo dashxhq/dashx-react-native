@@ -8,6 +8,9 @@ export interface Spec extends TurboModule {
   reset(): void;
   track(event: string, data: Object | null): void;
   screen(screenName: string, data: Object | null): void;
+  setCampaign(campaign: Object): void;
+  setCampaignFromUrl(url: string): void;
+  clearCampaign(): void;
   fetchRecord(urn: string, options: Object | null): Promise<Object>;
   searchRecords(resource: string, options: Object | null): Promise<Object[]>;
   fetchStoredPreferences(): Promise<Object>;

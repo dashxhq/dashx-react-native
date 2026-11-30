@@ -5,6 +5,9 @@ const mockNativeModule = {
   reset: jest.fn(),
   track: jest.fn(),
   screen: jest.fn(),
+  setCampaign: jest.fn(),
+  setCampaignFromUrl: jest.fn(),
+  clearCampaign: jest.fn(),
   fetchRecord: jest.fn(),
   searchRecords: jest.fn(),
   fetchStoredPreferences: jest.fn(),
@@ -205,6 +208,35 @@ describe('screen', () => {
 });
 
 // --- fetchRecord ---
+
+// --- campaign ---
+
+describe('campaign', () => {
+  it('passes only string campaign fields to native setCampaign', () => {
+    DashX.setCampaign({
+      source: 'newsletter',
+      name: 'spring',
+      medium: null,
+      term: 3,
+      extra: 'x',
+    });
+    expect(mockNativeModule.setCampaign).toHaveBeenCalledWith({
+      source: 'newsletter',
+      name: 'spring',
+    });
+    expect(() => DashX.setCampaign(null)).toThrow();
+  });
+
+  it('forwards URLs and clears through native', () => {
+    DashX.setCampaignFromUrl('cnh://home?utm_source=ads');
+    DashX.clearCampaign();
+    expect(mockNativeModule.setCampaignFromUrl).toHaveBeenCalledWith(
+      'cnh://home?utm_source=ads'
+    );
+    expect(mockNativeModule.clearCampaign).toHaveBeenCalled();
+    expect(() => DashX.setCampaignFromUrl('')).toThrow();
+  });
+});
 
 describe('fetchRecord', () => {
   it('calls native fetchRecord with urn and options', () => {

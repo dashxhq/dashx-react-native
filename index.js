@@ -92,6 +92,31 @@ const DashX = {
     return getNativeDashX().screen(screenName, data || null);
   },
 
+  setCampaign(campaign) {
+    if (!campaign || typeof campaign !== 'object') {
+      throw new Error('DashX.setCampaign: campaign must be an object');
+    }
+    // Only string values cross the bridge; anything else counts as absent.
+    const values = {};
+    for (const key of ['source', 'medium', 'name', 'term', 'content']) {
+      if (typeof campaign[key] === 'string') values[key] = campaign[key];
+    }
+    return getNativeDashX().setCampaign(values);
+  },
+
+  setCampaignFromUrl(url) {
+    if (!url || typeof url !== 'string') {
+      throw new Error(
+        'DashX.setCampaignFromUrl: url is required and must be a string'
+      );
+    }
+    return getNativeDashX().setCampaignFromUrl(url);
+  },
+
+  clearCampaign() {
+    return getNativeDashX().clearCampaign();
+  },
+
   fetchRecord(urn, options = {}) {
     if (!urn || typeof urn !== 'string') {
       throw new Error(

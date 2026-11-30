@@ -2,6 +2,16 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Campaign attribution.** `setCampaign({ source, medium, name, term, content })`, `setCampaignFromUrl(url)` and `clearCampaign()` attribute the session's events to a campaign, sent as the event context's `campaign` as the web SDK does with a landing page's utm_* parameters. The campaign lasts until the session ends (30 minutes without an event, 24 hours after it started, or `reset()`), and a new one replaces it.
+
+### Required upgrade steps
+
+- Needs dashx-android 1.7.0 and dashx-ios 1.8.0 (podspec floor `>= 1.8.0`), the first releases with the campaign API. dashx-ios 1.7.0 raised the minimum deployment target to iOS 15.0.
+
 ## [1.5.5] — 2026-10-30
 
 ### Required upgrade steps
