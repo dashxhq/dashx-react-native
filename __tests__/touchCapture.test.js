@@ -6,8 +6,15 @@ const mockNativeModule = {
 
 const mockState = { nativeModule: mockNativeModule };
 
+const mockTextInput = {
+  $$typeof: Symbol.for('react.forward_ref'),
+  displayName: 'TextInput',
+  render: function InternalTextInput() {},
+};
+
 jest.mock('react-native', () => ({
   View: 'View',
+  TextInput: mockTextInput,
   NativeModules: {
     get DashXReactNative() {
       return mockState.nativeModule;
@@ -100,17 +107,17 @@ function App() {}
 function HomeScreen() {}
 function Text() {}
 function View() {}
-function TextInput() {}
+const TextInput = mockTextInput;
+function AuthProvider() {}
+function PasswordField() {}
+function Switch() {}
+function Slider() {}
 function BookButton() {}
 function Owner() {}
 const Pressable = {
   $$typeof: Symbol.for('react.memo'),
   displayName: 'Pressable',
   type: { $$typeof: Symbol.for('react.forward_ref'), render: function P() {} },
-};
-const ThemeProvider = {
-  $$typeof: Symbol.for('react.provider'),
-  _context: {},
 };
 
 // App > HomeScreen > Pressable (memo + forwardRef) > View > RCTView > Text > RCTText > "Book now"
@@ -656,38 +663,57 @@ describe('describeTouch', () => {
   });
 
   describe('inputs', () => {
-    it('sends no text or accessibility label for a tap inside an input', () => {
-      const leaf = fiber('RCTSinglelineTextInputView', {}, [
-        rawText('4111 2222 3333'),
-      ]);
+    function tapInside(wrap, leafType = 'RCTView') {
+      const leaf = fiber(leafType, {});
       mount(
         fiber(Pressable, { onPress: () => {}, accessibilityLabel: 'Search' }, [
-          fiber(TextInput, { value: 'hello', onChangeText: () => {} }, [leaf]),
-          fiber(Text, {}, [rawText('Search')]),
+          wrap([leaf]),
+          label('Search'),
         ])
       );
-      const description = describeTouch(leaf);
-      expect(description.label).toBe('Pressable');
-      expect(description.text).toBeUndefined();
-      expect(description.accessibilityLabel).toBeUndefined();
+      return describeTouch(leaf);
+    }
+
+    it('sends no text or label for a tap inside a TextInput, however it is found', () => {
+      const cases = [
+        [(c) => fiber(TextInput, {}, [fiber(TextInput.render, {}, c)])],
+        [(c) => fiber(TextInput.render, {}, c)],
+        [
+          (c) =>
+            fiber(
+              { $$typeof: Symbol.for('react.memo'), type: TextInput },
+              {},
+              c
+            ),
+        ],
+        [
+          (c) =>
+            fiber(
+              {
+                $$typeof: Symbol.for('react.forward_ref'),
+                render: function SearchField() {},
+              },
+              {},
+              [fiber(TextInput, {}, c)]
+            ),
+        ],
+        [(c) => c[0], 'RCTSinglelineTextInputView'],
+        [(c) => c[0], 'RCTMultilineTextInputView'],
+        [(c) => c[0], 'AndroidTextInput'],
+        [(c) => fiber(PasswordField, { secureTextEntry: true }, c)],
+      ];
+      for (const [wrap, leafType] of cases) {
+        const description = tapInside(wrap, leafType);
+        expect(description.label).toBe('Pressable');
+        expect(description.text).toBeUndefined();
+        expect(description.accessibilityLabel).toBeUndefined();
+      }
     });
 
-    it('prunes inputs from the text it reads', () => {
-      const leaf = pressableTree([
-        fiber(Text, {}, [rawText('Name:')]),
-        fiber(TextInput, { defaultValue: 'x' }, [rawText('typed')]),
-        fiber(View, { editable: false }, [rawText('locked')]),
-        fiber(View, { secureTextEntry: true }, [rawText('hunter2')]),
-        fiber('AndroidTextInput', {}, [rawText('native')]),
-        fiber('input', {}, [rawText('web')]),
-      ]);
-      expect(describeTouch(leaf).text).toBe('Name:');
-    });
-
-    it('sends no text or label when an input sits above the touchable', () => {
+    it('sends no text or label when a TextInput sits above the touchable', () => {
       const leaf = fiber(View, {});
       mount(
-        fiber(View, { editable: true }, [
+        fiber(TextInput, {}, [
           fiber(Pressable, { onPress: () => {}, accessibilityLabel: 'Go' }, [
             leaf,
             label('Go'),
@@ -695,18 +721,73 @@ describe('describeTouch', () => {
         ])
       );
       const description = describeTouch(leaf);
-      expect(description.label).toBe('Pressable');
       expect(description.text).toBeUndefined();
       expect(description.accessibilityLabel).toBeUndefined();
     });
 
-    it('does not mistake a context provider for an input', () => {
+    it('does not treat a value prop on a wrapper as an input', () => {
+      const leaf = fiber(View, {});
+      mount(
+        fiber(
+          AuthProvider,
+          {
+            value: { user: 'u1' },
+            defaultValue: null,
+            editable: true,
+            onChangeText: () => {},
+          },
+          [
+            fiber(Pressable, { onPress: () => {}, accessibilityLabel: 'Go' }, [
+              leaf,
+              label('Continue'),
+            ]),
+          ]
+        )
+      );
+      expect(describeTouch(leaf)).toMatchObject({
+        text: 'Continue',
+        accessibilityLabel: 'Go',
+      });
+    });
+
+    it('keeps the label of a Switch or Slider', () => {
+      const tap = (type, props) => {
+        const leaf = fiber('RCTView', {});
+        mount(fiber(type, props, [leaf]));
+        return describeTouch(leaf);
+      };
+      expect(
+        tap(Switch, {
+          value: true,
+          onValueChange: () => {},
+          accessibilityRole: 'switch',
+          accessibilityLabel: 'Notifications',
+        })
+      ).toMatchObject({ label: 'Switch', accessibilityLabel: 'Notifications' });
+      expect(
+        tap(Slider, {
+          value: 0.5,
+          defaultValue: 0,
+          accessibilityRole: 'adjustable',
+          accessibilityLabel: 'Volume',
+        })
+      ).toMatchObject({ label: 'Slider', accessibilityLabel: 'Volume' });
+    });
+
+    it('prunes nested text inputs from the text it reads', () => {
       const leaf = pressableTree([
-        fiber(ThemeProvider, { value: { dark: true } }, [
-          fiber(Text, {}, [rawText('Go')]),
+        label('Name:'),
+        fiber(TextInput, {}, [
+          fiber(TextInput.render, {}, [
+            fiber('RCTSinglelineTextInputView', {}, [rawText('typed')]),
+          ]),
         ]),
+        fiber('RCTMultilineTextInputView', {}, [rawText('notes')]),
+        fiber('AndroidTextInput', {}, [rawText('native')]),
+        fiber(PasswordField, { secureTextEntry: true }, [label('hunter2')]),
+        fiber(View, { editable: false, value: 'x' }, [label('Kept')]),
       ]);
-      expect(describeTouch(leaf).text).toBe('Go');
+      expect(describeTouch(leaf).text).toBe('Name: Kept');
     });
   });
 });

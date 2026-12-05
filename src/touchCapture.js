@@ -1,5 +1,5 @@
 import { Component, createElement } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, TextInput, View } from 'react-native';
 
 export const AUTOCAPTURE_EVENT = '$autocapture';
 
@@ -52,17 +52,16 @@ const INTERACTIVE_ROLES = new Set([
   'checkbox',
   'radio',
   'switch',
+  'adjustable',
   'option',
   'treeitem',
 ]);
 
-const INPUT_PROPS = [
-  'value',
-  'defaultValue',
-  'onChangeText',
-  'secureTextEntry',
-  'editable',
-];
+const TEXT_INPUT_HOSTS = new Set([
+  'RCTSinglelineTextInputView',
+  'RCTMultilineTextInputView',
+  'AndroidTextInput',
+]);
 
 const ATTRIBUTION_FIELDS = [
   'name',
@@ -116,28 +115,25 @@ function present(value) {
   return value !== undefined && value !== null && value !== '';
 }
 
-function isContextType(type) {
+function isTextInputType(type, depth = 0) {
+  if (!type || !TextInput || depth > 3) return false;
+  if (type === TextInput || type === TextInput.render) return true;
   return (
-    type !== null &&
     typeof type === 'object' &&
-    ('_context' in type ||
-      type.$$typeof === Symbol.for('react.context') ||
-      type.$$typeof === Symbol.for('react.provider'))
+    (isTextInputType(type.render, depth + 1) ||
+      isTextInputType(type.type, depth + 1))
   );
 }
 
-// Context providers also take a `value` prop.
 function isInput(fiber) {
   const type = fiber.type;
   if (typeof type === 'string') {
-    if (/textinput/i.test(type) || type === 'input' || type === 'textarea') {
-      return true;
-    }
-  } else if (isContextType(type)) {
-    return false;
+    if (TEXT_INPUT_HOSTS.has(type)) return true;
+  } else if (isTextInputType(fiber.elementType) || isTextInputType(type)) {
+    return true;
   }
   const props = propsOf(fiber);
-  return props !== null && INPUT_PROPS.some((key) => key in props);
+  return props !== null && Boolean(props.secureTextEntry);
 }
 
 function optedOut(fiber) {
