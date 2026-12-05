@@ -1,5 +1,6 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import NativeDashXReactNative from './src/NativeDashXReactNative';
+import { createTouchCapture } from './src/touchCapture';
 
 function getLinkingError() {
   return (
@@ -31,6 +32,10 @@ function getNativeDashX() {
 
 let _onMessageReceivedDeprecationWarned = false;
 
+let _configured = false;
+let _destination = null;
+let _currentScreen = null;
+
 let _eventEmitter = null;
 function getEventEmitter() {
   if (!_eventEmitter) {
@@ -49,7 +54,16 @@ const DashX = {
         'DashX.configure: publicKey is required and must be a string'
       );
     }
-    return getNativeDashX().configure(options);
+    const result = getNativeDashX().configure(options);
+    const destination = JSON.stringify([
+      options.publicKey,
+      options.targetEnvironment ?? null,
+      options.baseURI ?? null,
+    ]);
+    if (destination !== _destination) _currentScreen = null;
+    _destination = destination;
+    _configured = true;
+    return result;
   },
 
   identify(options) {
@@ -89,7 +103,9 @@ const DashX = {
         'DashX.screen: screenName is required and must be a string'
       );
     }
-    return getNativeDashX().screen(screenName, data || null);
+    const result = getNativeDashX().screen(screenName, data || null);
+    _currentScreen = screenName;
+    return result;
   },
 
   fetchRecord(urn, options = {}) {
@@ -300,5 +316,11 @@ const DashX = {
     return getEventEmitter().addListener('notificationClicked', callback);
   },
 };
+
+export const DashXTouchCapture = createTouchCapture({
+  isEnabled: () => _configured,
+  currentScreen: () => _currentScreen,
+  track: (event, data) => DashX.track(event, data),
+});
 
 export default DashX;

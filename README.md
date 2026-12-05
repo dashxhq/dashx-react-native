@@ -84,6 +84,80 @@ export default function App() {
 }
 ```
 
+### Taps
+
+Wrap your app's root in `DashXTouchCapture` to send each tap on a touchable element as `$autocapture`. It listens in the capture phase and never blocks, delays or changes touch handling, and errors inside it never reach your app. Nothing is sent until `DashX.configure` has been called.
+
+The wrapper renders a `View` with `flex: 1` around its children, so place it at the app root, outside every other component, where a full-size view changes nothing. Inside a component that does not fill the screen, the extra view can change layout, and only taps inside it are seen. Its `style` prop is merged over `{ flex: 1 }`. With expo-router, wrap the root layout's content, outside `SafeAreaProvider`:
+
+```jsx
+// app/_layout.tsx
+import { Stack } from 'expo-router';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import DashX, { DashXTouchCapture } from '@dashx/react-native';
+
+DashX.configure({ publicKey: 'YOUR_PUBLIC_KEY' });
+
+export default function RootLayout() {
+  return (
+    <DashXTouchCapture maskAllText>
+      <SafeAreaProvider>
+        <Stack />
+      </SafeAreaProvider>
+    </DashXTouchCapture>
+  );
+}
+```
+
+With React Navigation, wrap the providers and the `NavigationContainer` the same way:
+
+```jsx
+<DashXTouchCapture>
+  <SafeAreaProvider>
+    <NavigationContainer>{/* ... */}</NavigationContainer>
+  </SafeAreaProvider>
+</DashXTouchCapture>
+```
+
+A tap is a single finger that never moves more than 10 points from where it went down. Drags, scrolls and swipes are ignored, even one that ends where it started, and so is any gesture that has more than one finger down at any point. The tapped element is the nearest component with a press handler (`onPress`, `onLongPress`, `onPressIn`, `onPressOut`) or an interactive accessibility role (`button`, `link`, `switch`, `tab`, ...). A tap on nothing touchable sends nothing. The event data is flat strings:
+
+| Key | Value |
+| --- | --- |
+| `eventType` | `touch` |
+| `label` | The element's `dx-label`, or its component name, e.g. `Pressable` |
+| `text` | Text rendered inside the element, up to 255 characters |
+| `testID`, `nativeID` | The element's props |
+| `accessibilityLabel`, `role` | `accessibilityLabel` or `aria-label`, `accessibilityRole` or `role` |
+| `selector` | The tapped element and the labelled or touchable components around it, outermost first, e.g. `Home > Pressable[testID=book-btn] > Text` |
+| `screen` | The last screen name passed to `DashX.screen` (or sent by `trackNavigation`), cleared when `configure` is called with a different public key, environment or base URI |
+| `x`, `y` | The touch's React Native `pageX` and `pageY` when the finger lifted, rounded to whole numbers |
+
+`text` is read only from text rendered inside the element, never from its props. Text inside a `dx-no-capture` element is skipped, and so is text inside an input: any component with a `value`, `defaultValue`, `onChangeText`, `secureTextEntry` or `editable` prop, and native text inputs. A tap inside an input sends neither `text` nor `accessibilityLabel`. Text is never sent when it contains a card number (13 to 19 digits, optionally separated by single spaces or hyphens, e.g. `4111 1111 1111 1111`) or a US social security number written with hyphens (`123-45-6789`). Other numbers, such as a nine-digit number without hyphens, are not detected, so mask screens that show them.
+
+Options:
+
+- `maskAllText` (default `false`): leave out `text` and `accessibilityLabel`.
+- `ignoreLabels`: labels to leave out of `selector` and never report as the tapped element, e.g. `['Pressable']`.
+- `maxElements` (default `20`, at most `100`): most elements in `selector`, counted from the tapped element outwards. The tapped element is found even when it lies beyond the limit.
+
+Props on any element inside it:
+
+- `dx-no-capture`: send nothing for taps inside this element, and never read its text for a touchable around it.
+- `dx-label="Book slot"`: the name used for this element in `label` and `selector`.
+- `dx-capture-text`: with `maskAllText`, send the text rendered inside this element, and its own accessibility label. It applies only to the component it is set on: a label passed to a wrapping or wrapped component stays masked.
+
+```jsx
+<Pressable dx-label="Book slot" dx-capture-text onPress={book}>
+  <Text>Book now</Text>
+</Pressable>
+
+<View dx-no-capture>
+  <CardNumberField />
+</View>
+```
+
+Taps are read from React Native's own touch events, so a control that handles touches natively, such as a gesture-handler button, may not be captured.
+
 ## Deep linking and push navigation
 
 See the [Deep Linking & Push Navigation](https://docs.dashx.com/apps/messaging/deep-linking) guide for setup instructions, payload fields, and code examples.
