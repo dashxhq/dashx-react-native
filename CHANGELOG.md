@@ -4,13 +4,31 @@ All notable changes to `@dashx/react-native` are documented in this file. Format
 
 ## [Unreleased]
 
+### Required upgrade steps
+
+1. **Bump the dashx-ios pod tag to 1.8.0 in your `ios/Podfile`**. `pod install` refuses the upgrade otherwise, because the podspec floor is now `>= 1.8.0`, the first release with the campaign API:
+
+   ```ruby
+   pod 'DashX/SDK', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.8.0'
+   ```
+
+2. **Raise the iOS deployment target to 15.0** (was 13.0) in your `ios/Podfile` (`platform :ios, '15.0'`) and in the app target. dashx-ios dropped earlier versions in 1.7.0, and this module's podspec now declares 15.0 as well.
+
+3. **iOS: route incoming deep links yourself if you relied on `onLinkReceived` for them.** See Breaking below.
+
+### Breaking
+
+- **iOS: `onLinkReceived` fires only for links DashX opens itself, from notification taps.** With dashx-ios 1.8.0, `DashXSceneDelegate`'s `scene(_:openURLContexts:)` and `scene(_:continue:)`, and `handleUserActivity(userActivity:)`, record `Deep Link Opened` and set the link's campaign, but no longer pass the link on. Route universal and custom-scheme links with React Native's `Linking`, or in your scene delegate. `DashX.processURL(url)` from JavaScript still forwards to `onLinkReceived` unless `forwardToLinkHandler` is `false`.
+- **iOS: `setIdentity(uid, null)` for the current uid keeps the held token** (dashx-ios 1.6.x cleared it). `reset()` clears it, but signs the user out as a whole. This comes from dashx-ios 1.7.0.
+
 ### Added
 
 - **Campaign attribution.** `setCampaign({ source, medium, name, term, content })`, `setCampaignFromUrl(url)` and `clearCampaign()` attribute the session's events to a campaign, sent as the event context's `campaign` as the web SDK does with a landing page's utm_* parameters. The campaign lasts until the session ends (30 minutes without an event, 24 hours after it started, or `reset()`), and a new one replaces it.
+- **Deep links and notification taps set the campaign themselves.** On iOS, `processURL`, `trackNotificationNavigation` and the links `DashXSceneDelegate` records set it from the link's utm_* parameters (dashx-ios 1.8.0); on Android, the SDK's deep link processing does (dashx-android 1.7.0). Call `setCampaignFromUrl` only for links that do not go through these.
 
-### Required upgrade steps
+### Changed
 
-- Needs dashx-android 1.7.0 and dashx-ios 1.8.0 (podspec floor `>= 1.8.0`), the first releases with the campaign API. dashx-ios 1.7.0 raised the minimum deployment target to iOS 15.0.
+- **Android: dashx-android 1.7.0.** The module now depends on dashx-android 1.7.0 (was 1.5.3).
 
 ## [1.5.5] — 2026-10-30
 

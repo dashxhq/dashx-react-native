@@ -26,7 +26,7 @@ _DashX SDK for React Native_
 
 ## Install
 
-Requires **React Native 0.74+**, **iOS 13.0+**, **Android SDK 26+**, and **Node.js 16+**.
+Requires **React Native 0.74+**, **iOS 15.0+**, **Android SDK 26+**, and **Node.js 16+**.
 
 Supports both the **Old Architecture** (bridge) and **New Architecture** (TurboModule) from a single install.
 

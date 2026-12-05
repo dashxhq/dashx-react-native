@@ -126,8 +126,9 @@ export interface DashXInstance {
 
   /**
    * Set user identity using a UID and authentication token. Both are
-   * nullable — passing `null` clears that field on the native SDK. Empty
-   * strings are forwarded as-is (no coercion to `null`).
+   * nullable. A `null` uid clears the identity. On iOS a `null` token for the
+   * current uid keeps the held token; `reset()` clears it. Empty strings are
+   * forwarded as-is (no coercion to `null`).
    */
   setIdentity(uid: string | null, token?: string | null): void;
 
@@ -158,7 +159,9 @@ export interface DashXInstance {
   /**
    * Set the campaign from a URL's utm_source, utm_medium, utm_campaign,
    * utm_term and utm_content query parameters, as `setCampaign` does. A URL
-   * with none of them keeps the current campaign.
+   * with none of them keeps the current campaign. Deep links and notification
+   * taps the native SDKs process set the campaign themselves, so call this
+   * only for links that reach the app another way.
    */
   setCampaignFromUrl(url: string): void;
 
@@ -336,7 +339,10 @@ export interface DashXInstance {
   getNotificationPermissionStatus(): Promise<NotificationPermissionStatus>;
 
   /**
-   * Register a listener for deep link / universal link events dispatched by the SDK.
+   * Register a listener for links the SDK passes on: on iOS, links from
+   * notification taps and `processURL` calls that forward. Links iOS delivers
+   * to the app (universal links, custom schemes) are not passed here; route
+   * them with `Linking`.
    * Returns a subscription that can be removed via `.remove()`.
    */
   onLinkReceived(callback: (url: string) => void): EmitterSubscription;
