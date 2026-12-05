@@ -35,7 +35,7 @@
   },
   "scripts": {
     "test": "jest",
-    "lint": "eslint index.js && yarn run check-bridge-shim",
+    "lint": "eslint index.js src/touchCapture.js && yarn run check-bridge-shim",
     "sync-bridge-shim": "node scripts/generate-bridge-shim.js",
     "check-bridge-shim": "node scripts/generate-bridge-shim.js && git diff --exit-code ios/DashXReactNative.mm",
     "check-package": "node scripts/check-package.js",

@@ -2,6 +2,12 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`DashXTouchCapture`** for automatic tap capture. Wrap the app's root in it to send each tap on a touchable element as `$autocapture` with `eventType: 'touch'`, the element's `label`, `text`, `testID`, `accessibilityLabel`, `role` and `nativeID`, a readable `selector` such as `Pressable[testID=book-btn] > Text`, the last `screen` and the tap's `x` and `y`. Drags and multi-finger gestures are ignored, and nothing is sent until `configure` has been called. Options `maskAllText`, `ignoreLabels` and `maxElements`, and element props `dx-no-capture`, `dx-label` and `dx-capture-text`, control what is recorded. Text and accessibility labels are captured by default; `maskAllText`, `dx-capture-text`, `dx-no-capture` and `DashXNoCapture` control them. Text is read only from what the element renders. Inputs built on `TextInput`, native text input views and `secureTextEntry` fields are skipped automatically, as is text containing a card number or a hyphenated social security number. Fields that show typed or sensitive values outside a `TextInput`, such as OTP fields that render digits in their own views, must be wrapped in `DashXNoCapture`. `x` and `y` are the touch's rounded `pageX` and `pageY`. All values are strings, because the Android bridge sends event data as flat strings. The wrapper renders a `flex: 1` view, so it belongs at the app root. `DashXNoCapture` renders an opt-out boundary that React Native cannot flatten away. React Native Web is not supported; there the wrapper captures nothing.
+
 ## [1.5.5] — 2026-10-30
 
 ### Required upgrade steps
