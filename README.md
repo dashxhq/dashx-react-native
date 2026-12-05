@@ -140,7 +140,7 @@ Text and accessibility labels are captured by default. These are skipped automat
 
 - Inputs built on React Native's `TextInput` (including components that wrap it), native views whose name contains `TextInput`, and any component with `secureTextEntry`. A tap inside one sends neither `text` nor `accessibilityLabel`, and their text is never read for a touchable around them.
 - Anything inside `DashXNoCapture` or an element with `dx-no-capture`.
-- Text containing a card number (13 to 19 digits, optionally separated by single spaces or hyphens, e.g. `4111 1111 1111 1111`) or a US social security number written with hyphens (`123-45-6789`). It is checked before being cut to 255 characters, so a number across the cutoff is caught. Other numbers, such as a nine-digit number without hyphens, are not detected.
+- Text and accessibility labels containing a card number (13 to 19 digits, optionally separated by single spaces or hyphens, e.g. `4111 1111 1111 1111`) or a US social security number written with hyphens (`123-45-6789`), wherever it appears, including directly after letters (`SSN123-45-6789`), as long as it is not part of a longer run of digits. Text is checked before being cut to 255 characters, so a number across the cutoff is caught, and an element too large to read in full sends no text. Other numbers, such as a nine-digit number without hyphens, are not detected.
 
 Fields that show typed or sensitive values outside a `TextInput` are not detected: OTP and code fields that render each digit in their own views, masked card displays, and custom inputs. Wrap them in `DashXNoCapture`, or turn on `maskAllText` and add `dx-capture-text` to the buttons you want text for.
 
@@ -156,13 +156,13 @@ Options:
 
 - `maskAllText` (default `false`): leave out `text` and `accessibilityLabel`.
 - `ignoreLabels`: labels to leave out of `selector` and never report as the tapped element, e.g. `['Pressable']`.
-- `maxElements` (default `20`, at most `100`): most elements in `selector`, counted from the tapped element outwards. The tapped element is found even when it lies beyond the limit.
+- `maxElements` (default `20`, at most `100`): most elements in `selector`. The touchable is always included, then the components around it, outwards; components inside it, such as the tapped `Text`, are added only while room remains. With `maxElements={1}`, a tap on a `Text` inside a `Pressable` gives the selector `Pressable`.
 
 Props on any element inside it:
 
 - `dx-no-capture`: send nothing for taps inside this element, and never read its text for a touchable around it.
 - `dx-label="Book slot"`: the name used for this element in `label` and `selector`.
-- `dx-capture-text`: with `maskAllText`, send the text rendered inside this element, and its own accessibility label. Set it on the touchable itself, or on a component that passes it the same `onPress` or the same props. It does not reach a component that only shares a role, or one with a different `testID` or `nativeID`.
+- `dx-capture-text`: with `maskAllText`, send the text rendered inside this element, and its own accessibility label. When several components make up one touchable, the label comes from the innermost one that has both `dx-capture-text` and its own label. Set it on the touchable itself, or on a component that passes it the same `onPress` or the same props. It does not reach a component that only shares a role, or one with a different `testID` or `nativeID`.
 
 For an opt-out boundary, use `DashXNoCapture` rather than `dx-no-capture` on a plain `View`. React Native flattens a layout-only `View` out of the native hierarchy, and a tap on its own area (not on a child) then lands on the nearest native ancestor, outside the boundary. `DashXNoCapture` renders a `View` with `collapsable={false}` and `dx-no-capture`, and passes every other prop through. Setting `collapsable={false}` yourself works too.
 

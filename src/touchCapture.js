@@ -16,7 +16,7 @@ const MAX_SIBLING_VISITS = 10000;
 // Only a guard against a corrupt sibling list; React's lists are finite and acyclic.
 const MAX_SIBLING_VISITS_ABOVE_OWNER = 1000000;
 
-const MAX_TEXT_FIBERS = 50;
+const MAX_TEXT_FIBERS = 200;
 
 const MAX_TEXT_LENGTH = 255;
 
@@ -35,8 +35,10 @@ const HOST_PORTAL_TAG = 4;
 
 const OFFSCREEN_TAGS = new Set([22, 23]);
 
-// Card numbers and US social security numbers, with or without separators.
-const SENSITIVE_TEXT = /\b(?:\d[ -]?){13,19}\b|\b\d{3}-\d{2}-\d{4}\b/;
+// Card numbers and US social security numbers, bounded by non-digits rather than word boundaries
+// so a number glued to letters still matches. Hermes has no lookbehind.
+const SENSITIVE_TEXT =
+  /(?:^|\D)\d(?:[ -]?\d){12,18}(?!\d)|(?:^|\D)\d{3}-\d{2}-\d{4}(?!\d)/;
 
 const PRESS_HANDLERS = ['onPress', 'onLongPress', 'onPressIn', 'onPressOut'];
 
@@ -357,6 +359,8 @@ function textOf(fiber) {
       stack.push([node.child, opensBlock ? node : block]);
     }
   }
+  // Stopping at the node limit could cut a number in half and hide it from redaction.
+  if (stack.length > 0 && text.length < MAX_TEXT_LOOKAHEAD) return undefined;
   return text || undefined;
 }
 
@@ -391,17 +395,25 @@ export function describeTouch(fiber, options = {}, owner = null) {
   const ignored = new Set(
     Array.isArray(options.ignoreLabels) ? options.ignoreLabels : []
   );
-  const chain = [];
+  const inner = [];
+  const outer = [];
   let target = null;
   const finish = (entry) => {
     if (ignored.has(labelOf(entry))) return;
-    if (!target && entry.isTarget) target = entry;
-    if (chain.length < maxElements) chain.push(entry);
+    if (target) {
+      if (outer.length < maxElements) outer.push(entry);
+    } else if (entry.isTarget) {
+      target = entry;
+      outer.push(entry);
+    } else {
+      inner.push(entry);
+      if (inner.length > maxElements) inner.shift();
+    }
   };
 
   let run = null;
   for (const f of path) {
-    if (target && chain.length >= maxElements) break;
+    if (target && outer.length >= maxElements) break;
     const props = propsOf(f);
     if (!props) continue;
     const entry = describeFiber(f, props);
@@ -425,18 +437,21 @@ export function describeTouch(fiber, options = {}, owner = null) {
       : group.find((part) => part.isTarget);
     text = textPart ? clean(textOf(textPart.fiber)) : undefined;
 
-    const labelPart = group.find((part) => present(part.accessibilityLabel));
-    if (
-      labelPart &&
-      (!options.maskAllText || labelPart.props['dx-capture-text'])
-    ) {
-      accessibilityLabel = clean(labelPart.accessibilityLabel);
-    }
+    const labelPart = group.find(
+      (part) =>
+        present(part.accessibilityLabel) &&
+        (!options.maskAllText || part.props['dx-capture-text'])
+    );
+    if (labelPart) accessibilityLabel = clean(labelPart.accessibilityLabel);
   }
 
   const selector = [];
-  for (let i = chain.length - 1; i >= 0; i--) {
-    selector.push(selectorPart(chain[i]));
+  for (let i = outer.length - 1; i >= 0; i--) {
+    selector.push(selectorPart(outer[i]));
+  }
+  const room = maxElements - outer.length;
+  for (let i = inner.length - 1; i >= 0 && i >= inner.length - room; i--) {
+    selector.push(selectorPart(inner[i]));
   }
   return compact({
     label: clean(labelOf(target)) || clean(target.name) || 'Unknown',

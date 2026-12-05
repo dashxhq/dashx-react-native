@@ -121,9 +121,9 @@ export interface DashXTouchCaptureOptions {
    */
   ignoreLabels?: string[];
   /**
-   * Most elements recorded in `selector`, counted from the tapped element
-   * outwards. Defaults to 20, at most 100. The tapped element is found even
-   * beyond it.
+   * Most elements recorded in `selector`. Defaults to 20, at most 100. The
+   * touchable is always included, then the components around it; components
+   * inside it, such as the tapped `Text`, only while room remains.
    */
   maxElements?: number;
 }

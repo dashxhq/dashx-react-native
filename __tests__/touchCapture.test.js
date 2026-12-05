@@ -111,6 +111,7 @@ const TextInput = mockTextInput;
 function AuthProvider() {}
 function PasswordField() {}
 function SearchBar() {}
+function Screen() {}
 function Switch() {}
 function Slider() {}
 function BookButton() {}
@@ -292,17 +293,36 @@ describe('describeTouch', () => {
       );
     });
 
-    it('finds the touch target beyond the cap', () => {
+    it('always keeps the touch target, counting outward from it', () => {
       const leaf = fiber(Text, {}, []);
       mount(
-        fiber(Pressable, { onPress: () => {}, testID: 'pay' }, [
-          fiber(View, { testID: 'row' }, [leaf]),
+        fiber(Screen, { 'dx-label': 'Checkout' }, [
+          fiber(Pressable, { onPress: () => {}, testID: 'pay' }, [
+            fiber(View, { testID: 'row' }, [leaf]),
+          ]),
         ])
       );
+      const selectorAt = (maxElements) =>
+        describeTouch(leaf, { maxElements }).selector;
       expect(describeTouch(leaf, { maxElements: 1 })).toMatchObject({
         label: 'Pressable',
         testID: 'pay',
-        selector: 'Text',
+        selector: 'Pressable[testID=pay]',
+      });
+      expect(selectorAt(2)).toBe('Checkout > Pressable[testID=pay]');
+      expect(selectorAt(3)).toBe(
+        'Checkout > Pressable[testID=pay] > View[testID=row]'
+      );
+      expect(selectorAt(4)).toBe(
+        'Checkout > Pressable[testID=pay] > View[testID=row] > Text'
+      );
+    });
+
+    it('gives a Text tapped inside a Pressable the Pressable alone at maxElements 1', () => {
+      const { leaf } = bookButtonTree();
+      expect(describeTouch(leaf, { maxElements: 1 })).toMatchObject({
+        label: 'Pressable',
+        selector: 'Pressable[testID=book-btn]',
       });
     });
 
@@ -324,7 +344,7 @@ describe('describeTouch', () => {
       );
       expect(describeTouch(leaf, { maxElements: 2 })).toMatchObject({
         label: 'Pressable',
-        selector: 'Pressable[testID=card] > Text',
+        selector: 'View[testID=row] > Pressable[testID=card]',
       });
     });
   });
@@ -509,12 +529,17 @@ describe('describeTouch', () => {
       expect(describeTouch(leaf).text).toBe('a'.repeat(255));
     });
 
-    it('reads a bounded number of nodes', () => {
-      const words = Array.from({ length: 200 }, () => rawText('w'));
-      const leaf = pressableTree([fiber(Text, {}, words)]);
-      const count = describeTouch(leaf).text.split(' ').length;
-      expect(count).toBeGreaterThan(0);
-      expect(count).toBeLessThan(50);
+    it('sends no text when the node limit cuts the read short', () => {
+      const tapAfter = (emptyViews) =>
+        describeTouch(
+          pressableTree([
+            label('Pay'),
+            ...Array.from({ length: emptyViews }, () => fiber(View, {})),
+            label('4111'),
+          ])
+        ).text;
+      expect(tapAfter(10)).toBe('Pay 4111');
+      expect(tapAfter(250)).toBeUndefined();
     });
 
     it('drops card numbers and dashed SSNs, nothing broader', () => {
@@ -524,6 +549,12 @@ describe('describeTouch', () => {
       expect(tap('4111-1111-1111-1111')).toBeUndefined();
       expect(tap('4111111111111')).toBeUndefined();
       expect(tap('SSN 123-45-6789')).toBeUndefined();
+      expect(tap('SSN123-45-6789')).toBeUndefined();
+      expect(tap('Card4111 1111 1111 1111')).toBeUndefined();
+      expect(tap('Card4111111111111111end')).toBeUndefined();
+      expect(tap('ref 12345678901234567890')).toBe('ref 12345678901234567890');
+      expect(tap('id1234-56-78901')).toBe('id1234-56-78901');
+      expect(tap('Ticket 123-45-67890')).toBe('Ticket 123-45-67890');
       expect(tap('Order 123456789')).toBe('Order 123456789');
       expect(tap('Call 555-123-4567')).toBe('Call 555-123-4567');
     });
@@ -580,6 +611,19 @@ describe('describeTouch', () => {
       });
     });
 
+    it('checks accessibility labels for card numbers and SSNs too', () => {
+      const tap = (accessibilityLabel) => {
+        const leaf = fiber(View, {});
+        mount(
+          fiber(Pressable, { onPress: () => {}, accessibilityLabel }, [leaf])
+        );
+        return describeTouch(leaf).accessibilityLabel;
+      };
+      expect(tap('Pay with Card4111 1111 1111 1111')).toBeUndefined();
+      expect(tap('SSN123-45-6789')).toBeUndefined();
+      expect(tap('Pay now')).toBe('Pay now');
+    });
+
     it('keeps text for an element with dx-capture-text', () => {
       const { leaf } = bookButtonTree({
         pressableProps: {
@@ -591,6 +635,26 @@ describe('describeTouch', () => {
         text: 'Book now',
         accessibilityLabel: 'Book',
       });
+    });
+
+    it('takes the label from the nearest consenting part that has one', () => {
+      const onPress = () => {};
+      const leaf = fiber(View, {});
+      mount(
+        fiber(
+          BookButton,
+          {
+            onPress,
+            'accessibilityLabel': 'Book a slot',
+            'dx-capture-text': true,
+          },
+          [fiber(Pressable, { onPress, accessibilityLabel: 'Inner' }, [leaf])]
+        )
+      );
+      expect(
+        describeTouch(leaf, { maskAllText: true }).accessibilityLabel
+      ).toBe('Book a slot');
+      expect(describeTouch(leaf).accessibilityLabel).toBe('Inner');
     });
 
     it('does not extend consent to a label on a merged component', () => {
@@ -989,7 +1053,7 @@ describe('createTouchCapture', () => {
     view.onTouchEndCapture(touchEvent(leaf));
     const data = track.mock.calls[0][1];
     expect(data.text).toBeUndefined();
-    expect(data.selector).toBe('Text');
+    expect(data.selector).toBe('Pressable[testID=book-btn]');
   });
 
   it('ignores a drag', () => {
