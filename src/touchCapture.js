@@ -25,6 +25,14 @@ const MAX_TEXT_LOOKAHEAD = 300;
 
 const MAX_CLEAN_INPUT = 1024;
 
+const MAX_TEXT_SCAN = 10000;
+
+const NUMBER_SPAN = 25;
+
+const WHITESPACE = /\s/;
+
+const TRAILING_NUMBER = /\d[\d\s-]*$/;
+
 const MAX_STYLE_VISITS = 100;
 
 const MAX_TOUCHES = 20;
@@ -326,27 +334,50 @@ function selectorPart(entry) {
   return testID ? `${label}[testID=${testID}]` : label;
 }
 
+// Whether the digits at the end of the collected text may go on past the cut: the next character
+// that is not a space or hyphen is a digit, or none is found nearby.
+function continuesNumber(raw, from, moreNodes) {
+  for (let i = from; i < raw.length && i < from + NUMBER_SPAN; i++) {
+    const ch = raw[i];
+    if (ch >= '0' && ch <= '9') return true;
+    if (ch !== '-' && !WHITESPACE.test(ch)) return false;
+  }
+  return from + NUMBER_SPAN <= raw.length || moreNodes;
+}
+
 // Raw text is the only fiber whose memoizedProps is a string. Raw text under one native text block
 // (nested Text is inline) is joined as is; separate blocks get a space. Opted-out, input, hidden
-// and portal subtrees are pruned before anything under them is read.
+// and portal subtrees are pruned before anything under them is read. Whitespace is collapsed as it
+// is read, so the read-ahead budget counts visible characters.
 function textOf(fiber) {
   let text = '';
   let lastBlock;
   let visited = 0;
+  let scanned = 0;
   const stack = fiber.child ? [[fiber.child, null]] : [];
-  while (
-    stack.length > 0 &&
-    text.length < MAX_TEXT_LOOKAHEAD &&
-    visited < MAX_TEXT_FIBERS
-  ) {
+  while (stack.length > 0) {
+    // Stopping at the node limit could cut a number in half and hide it from redaction.
+    if (visited >= MAX_TEXT_FIBERS) return undefined;
     const [node, block] = stack.pop();
     visited += 1;
     if (node.sibling) stack.push([node.sibling, block]);
     const props = node.memoizedProps;
     if (typeof props === 'string' || typeof props === 'number') {
-      if (text && block !== lastBlock) text += ' ';
-      text += String(props).slice(0, MAX_TEXT_LOOKAHEAD - text.length);
+      const raw = String(props);
+      if (text && block !== lastBlock && !text.endsWith(' ')) text += ' ';
       lastBlock = block;
+      for (let i = 0; i < raw.length; i++) {
+        if (text.length >= MAX_TEXT_LOOKAHEAD || scanned >= MAX_TEXT_SCAN) {
+          const cutInNumber =
+            TRAILING_NUMBER.test(text.slice(-NUMBER_SPAN)) &&
+            continuesNumber(raw, i, stack.length > 0);
+          return cutInNumber ? undefined : text || undefined;
+        }
+        scanned += 1;
+        const ch = raw[i];
+        if (!WHITESPACE.test(ch)) text += ch;
+        else if (text && !text.endsWith(' ')) text += ' ';
+      }
     } else if (
       node.child &&
       !optedOut(node) &&
@@ -359,8 +390,6 @@ function textOf(fiber) {
       stack.push([node.child, opensBlock ? node : block]);
     }
   }
-  // Stopping at the node limit could cut a number in half and hide it from redaction.
-  if (stack.length > 0 && text.length < MAX_TEXT_LOOKAHEAD) return undefined;
   return text || undefined;
 }
 

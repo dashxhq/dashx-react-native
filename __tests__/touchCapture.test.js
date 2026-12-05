@@ -572,6 +572,55 @@ describe('describeTouch', () => {
       expect(describeTouch(leaf).text).toBe('Book 3 items for $5 Today');
     });
 
+    it('does not let whitespace spend the read-ahead budget before a card number', () => {
+      const fragments = Array.from({ length: 58 }, () => rawText('     '));
+      const leaf = pressableTree([
+        fiber('RCTText', {}, [...fragments, rawText('4111111111111111')]),
+      ]);
+      expect(describeTouch(leaf).text).toBeUndefined();
+
+      const spaced = pressableTree([
+        fiber('RCTText', {}, [rawText(' '.repeat(1000)), rawText('Pay')]),
+      ]);
+      expect(describeTouch(spaced).text).toBe('Pay');
+    });
+
+    it('keeps a long label cut mid-word at the read-ahead budget', () => {
+      const text = describeTouch(
+        pressableTree([label('abcdefg '.repeat(60))])
+      ).text;
+      expect(text).toHaveLength(255);
+      expect(text.startsWith('abcdefg abcdefg')).toBe(true);
+    });
+
+    it('keeps a label cut right after a complete short number', () => {
+      const tap = (tail) =>
+        describeTouch(
+          pressableTree([label(`${'a'.repeat(292)} Room 12${tail}`)])
+        ).text;
+      expect(tap(' and more words follow it here and there')).toHaveLength(255);
+      expect(tap(' 3456 7890 1234')).toBeUndefined();
+      expect(tap('3456 7890')).toBeUndefined();
+    });
+
+    it('sends no text when a number may continue past a cut between text nodes', () => {
+      const head = `${'a'.repeat(290)} 4111 1111`;
+      expect(
+        describeTouch(pressableTree([label(head), label('1111 1111')])).text
+      ).toBeUndefined();
+      expect(
+        describeTouch(
+          pressableTree([
+            fiber('RCTText', {}, [
+              rawText(head),
+              rawText('   '),
+              rawText('1111 1111'),
+            ]),
+          ])
+        ).text
+      ).toBeUndefined();
+    });
+
     it('redacts a card number that crosses the 255 character cutoff', () => {
       const tap = (text) => describeTouch(pressableTree([label(text)])).text;
       expect(tap(`${'a'.repeat(250)} 4111 1111 1111 1111`)).toBeUndefined();
