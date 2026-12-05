@@ -75,9 +75,27 @@ class DashXReactNative: RCTEventEmitter {
 
     @objc(setCampaignFromUrl:)
     func setCampaignFromUrl(_ url: String) {
-        if let url = URL(string: url) {
+        if let url = Self.lenientURL(url) {
             DashX.setCampaign(from: url)
         }
+    }
+
+    // Before iOS 17, URL(string:) rejects unencoded spaces and non-ASCII characters.
+    private static func lenientURL(_ string: String) -> URL? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed) {
+            return url
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert("%")
+        let encoded = trimmed
+            .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            .map { part in
+                let escaped = part.replacingOccurrences(of: "%(?![0-9A-Fa-f]{2})", with: "%25", options: .regularExpression)
+                return escaped.addingPercentEncoding(withAllowedCharacters: allowed) ?? escaped
+            }
+            .joined(separator: "#")
+        return URL(string: encoded)
     }
 
     @objc

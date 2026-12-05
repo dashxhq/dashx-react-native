@@ -93,7 +93,7 @@ const DashX = {
   },
 
   setCampaign(campaign) {
-    if (!campaign || typeof campaign !== 'object') {
+    if (!campaign || typeof campaign !== 'object' || Array.isArray(campaign)) {
       throw new Error('DashX.setCampaign: campaign must be an object');
     }
     // Only string values cross the bridge; anything else counts as absent.

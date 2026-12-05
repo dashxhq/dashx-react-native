@@ -124,7 +124,7 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
     }
 
     fun setCampaign(campaign: ReadableMap) {
-        fun value(key: String) = if (campaign.hasKey(key) && !campaign.isNull(key)) campaign.getString(key) else null
+        fun value(key: String) = if (campaign.hasKey(key) && campaign.getType(key) == ReadableType.String) campaign.getString(key) else null
         DashX.setCampaign(
             source = value("source"),
             medium = value("medium"),
