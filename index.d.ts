@@ -1,5 +1,10 @@
 import type { ComponentType, ReactNode } from 'react';
-import { EmitterSubscription, StyleProp, ViewStyle } from 'react-native';
+import {
+  EmitterSubscription,
+  StyleProp,
+  ViewProps,
+  ViewStyle,
+} from 'react-native';
 
 /**
  * Error codes returned by native SDKs in promise rejections.
@@ -161,10 +166,12 @@ export interface TouchAutocaptureData {
  * capture never blocks or alters touch handling.
  *
  * It renders a `View` with `flex: 1` around its children, so place it at the
- * app root, outside `SafeAreaProvider` and the navigation container.
+ * app root, outside `SafeAreaProvider` and the navigation container. On React
+ * Native Web it captures nothing.
  *
  * Props on any element inside it:
- * - `dx-no-capture`: send nothing for taps inside this element.
+ * - `dx-no-capture`: send nothing for taps inside this element. Prefer
+ *   `DashXNoCapture`, which cannot be flattened away natively.
  * - `dx-label`: name this element in `label` and `selector`.
  * - `dx-capture-text`: keep the text rendered inside this element, and its own
  *   accessibility label, when `maskAllText` is set.
@@ -177,6 +184,13 @@ export interface TouchAutocaptureData {
  * </DashXTouchCapture>
  */
 export declare const DashXTouchCapture: ComponentType<DashXTouchCaptureProps>;
+
+/**
+ * A `View` that `DashXTouchCapture` never captures taps or text inside.
+ * Renders with `collapsable={false}` so React Native cannot flatten the
+ * boundary out of the native hierarchy; every other prop is passed through.
+ */
+export declare const DashXNoCapture: ComponentType<ViewProps>;
 
 export interface DashXInstance {
   /**

@@ -26,8 +26,10 @@ jest.mock('../src/NativeDashXReactNative', () => ({
   default: null,
 }));
 
+const { Platform } = require('react-native');
 const {
   AUTOCAPTURE_EVENT,
+  DashXNoCapture,
   committedPath,
   createTouchCapture,
   describeTouch,
@@ -56,6 +58,9 @@ function fiber(type, props, children = []) {
 }
 
 const rawText = (text) => fiber(null, text);
+
+const label = (text) =>
+  fiber(Text, {}, [fiber('RCTText', {}, [rawText(text)])]);
 
 function mount(child) {
   const root = fiber(null, null, [child]);
@@ -114,6 +119,7 @@ function bookButtonTree({
   textProps = {},
   screenProps = {},
   owner = null,
+  ownerProps = {},
 } = {}) {
   const onPress = () => {};
   const shared = { testID: 'book-btn', onPress, ...pressableProps };
@@ -133,7 +139,7 @@ function bookButtonTree({
   ]);
   let top = fiber(App, {}, [screen]);
   if (owner) {
-    top = fiber(Owner, {}, [top]);
+    top = fiber(Owner, ownerProps, [top]);
     top.stateNode = owner;
   }
   return { root: mount(top), screen, leaf };
@@ -388,11 +394,79 @@ describe('describeTouch', () => {
       expect(describeTouch(inner)).toBeNull();
     });
 
+    it('resolves past a long sibling list above the owner, not inside it', () => {
+      const crowd = (n) => Array.from({ length: n }, () => fiber(View, {}));
+      const tree = (above, inside) => {
+        const owner = {};
+        const leaf = fiber(Pressable, { onPress: () => {} });
+        const ownerFiber = fiber(Owner, {}, [...crowd(inside), leaf]);
+        ownerFiber.stateNode = owner;
+        mount(fiber(App, {}, [...crowd(above), ownerFiber]));
+        return { owner, leaf };
+      };
+
+      const crowdedAbove = tree(20000, 0);
+      expect(
+        describeTouch(crowdedAbove.leaf, {}, crowdedAbove.owner)
+      ).toMatchObject({ label: 'Pressable' });
+      expect(describeTouch(crowdedAbove.leaf)).toBeNull();
+
+      const crowdedInside = tree(0, 20000);
+      expect(committedPath(crowdedInside.leaf, crowdedInside.owner)).toBeNull();
+    });
+
     it('requires the owner in the committed ancestry', () => {
       const owner = {};
       const { leaf } = bookButtonTree({ owner });
       expect(describeTouch(leaf, {}, owner)).not.toBeNull();
       expect(describeTouch(leaf, {}, {})).toBeNull();
+    });
+  });
+
+  describe('hidden content', () => {
+    const offscreen = (props, state, children) => {
+      const node = fiber(null, props, children);
+      node.tag = 22;
+      node.memoizedState = state;
+      return node;
+    };
+
+    it('drops a tap inside a hidden branch', () => {
+      const tapIn = (wrap) => {
+        const leaf = fiber(Pressable, { onPress: () => {} });
+        mount(wrap([leaf]));
+        return describeTouch(leaf);
+      };
+      expect(
+        tapIn((c) => offscreen({ mode: 'visible' }, null, c))
+      ).not.toBeNull();
+      expect(tapIn((c) => offscreen({ mode: 'hidden' }, null, c))).toBeNull();
+      expect(tapIn((c) => offscreen({}, { cachePool: null }, c))).toBeNull();
+      expect(
+        tapIn((c) => fiber('RCTView', { style: [{ display: 'none' }] }, c))
+      ).toBeNull();
+    });
+
+    it('prunes hidden, portal and modal content from text', () => {
+      const portal = fiber(null, {}, [label('Toast')]);
+      portal.tag = 4;
+      const leaf = pressableTree([
+        offscreen({ mode: 'hidden' }, {}, [label('Loading')]),
+        fiber(
+          'RCTView',
+          { style: [{ display: 'flex' }, [{ display: 'none' }]] },
+          [label('Gone')]
+        ),
+        fiber('RCTView', { style: { visibility: 'hidden' } }, [label('Ghost')]),
+        fiber(
+          'RCTView',
+          { style: [{ display: 'none' }, { display: 'flex' }] },
+          [label('Shown')]
+        ),
+        portal,
+        fiber('RCTModalHostView', {}, [label('Dialog')]),
+      ]);
+      expect(describeTouch(leaf).text).toBe('Shown');
     });
   });
 
@@ -444,6 +518,36 @@ describe('describeTouch', () => {
       expect(tap('SSN 123-45-6789')).toBeUndefined();
       expect(tap('Order 123456789')).toBe('Order 123456789');
       expect(tap('Call 555-123-4567')).toBe('Call 555-123-4567');
+    });
+
+    it('joins inline text without spaces and separate blocks with one', () => {
+      const leaf = pressableTree([
+        fiber('RCTText', {}, [
+          rawText('Book '),
+          rawText(3),
+          rawText(' items for $'),
+          fiber('RCTVirtualText', {}, [rawText('5')]),
+        ]),
+        label('Today'),
+      ]);
+      expect(describeTouch(leaf).text).toBe('Book 3 items for $5 Today');
+    });
+
+    it('redacts a card number that crosses the 255 character cutoff', () => {
+      const tap = (text) => describeTouch(pressableTree([label(text)])).text;
+      expect(tap(`${'a'.repeat(250)} 4111 1111 1111 1111`)).toBeUndefined();
+      expect(
+        describeTouch(
+          pressableTree([
+            label('a'.repeat(250)),
+            fiber('RCTText', {}, [
+              rawText('4111 '),
+              rawText('1111 '),
+              rawText('1111 1111'),
+            ]),
+          ])
+        ).text
+      ).toBeUndefined();
     });
 
     it('collapses whitespace and truncates', () => {
@@ -505,14 +609,48 @@ describe('describeTouch', () => {
         fiber(BookButton, { onPress, 'dx-capture-text': true }, [
           fiber(Pressable, { onPress, accessibilityLabel: 'Inner' }, [
             leaf,
-            fiber(Text, {}, [rawText('Open')]),
+            label('Open'),
           ]),
-          fiber(Text, {}, [rawText('Badge')]),
+          label('Badge'),
         ])
       );
       const masked = describeTouch(leaf, { maskAllText: true });
       expect(masked.text).toBe('Open Badge');
       expect(masked.accessibilityLabel).toBeUndefined();
+      expect(describeTouch(leaf).text).toBe('Open');
+    });
+
+    it('does not take consent or labels from a component merged only by role', () => {
+      const leaf = fiber(Text, {}, []);
+      mount(
+        fiber(
+          BookButton,
+          {
+            'accessibilityRole': 'button',
+            'accessibilityLabel': 'Section 4471',
+            'dx-capture-text': true,
+          },
+          [
+            fiber(View, { accessibilityRole: 'button' }, [leaf]),
+            label('Balance 1,024'),
+          ]
+        )
+      );
+      const description = describeTouch(leaf);
+      expect(description.label).toBe('BookButton');
+      expect(description.accessibilityLabel).toBeUndefined();
+      expect(describeTouch(leaf, { maskAllText: true }).text).toBeUndefined();
+    });
+
+    it('does not take consent from a merged component with a different testID', () => {
+      const onPress = () => {};
+      const leaf = fiber(View, {});
+      mount(
+        fiber(BookButton, { onPress, 'testID': 'a', 'dx-capture-text': true }, [
+          fiber(Pressable, { onPress, testID: 'b' }, [leaf, label('Open')]),
+        ])
+      );
+      expect(describeTouch(leaf, { maskAllText: true }).text).toBeUndefined();
       expect(describeTouch(leaf).text).toBe('Open');
     });
   });
@@ -546,6 +684,22 @@ describe('describeTouch', () => {
       expect(describeTouch(leaf).text).toBe('Name:');
     });
 
+    it('sends no text or label when an input sits above the touchable', () => {
+      const leaf = fiber(View, {});
+      mount(
+        fiber(View, { editable: true }, [
+          fiber(Pressable, { onPress: () => {}, accessibilityLabel: 'Go' }, [
+            leaf,
+            label('Go'),
+          ]),
+        ])
+      );
+      const description = describeTouch(leaf);
+      expect(description.label).toBe('Pressable');
+      expect(description.text).toBeUndefined();
+      expect(description.accessibilityLabel).toBeUndefined();
+    });
+
     it('does not mistake a context provider for an input', () => {
       const leaf = pressableTree([
         fiber(ThemeProvider, { value: { dark: true } }, [
@@ -558,12 +712,31 @@ describe('describeTouch', () => {
 });
 
 describe('fiberFromEvent', () => {
-  it('prefers _targetInst, then the Fabric handle, then a react-dom fiber key', () => {
+  it('prefers _targetInst, then the Fabric instance handle', () => {
     const f = {};
     expect(fiberFromEvent({ _targetInst: f, target: 12 })).toBe(f);
     expect(fiberFromEvent({ target: { __internalInstanceHandle: f } })).toBe(f);
-    expect(fiberFromEvent({ target: { __reactFiber$abc123: f } })).toBe(f);
     expect(fiberFromEvent({ target: 12 })).toBeNull();
+  });
+});
+
+describe('DashXNoCapture', () => {
+  it('renders an unflattenable opted-out View with the given props', () => {
+    const child = { type: 'Child' };
+    const element = DashXNoCapture({
+      style: { padding: 4 },
+      collapsable: true,
+      testID: 'card',
+      children: child,
+    });
+    expect(element.type).toBe('View');
+    expect(element.props).toEqual({
+      'style': { padding: 4 },
+      'testID': 'card',
+      'children': child,
+      'collapsable': false,
+      'dx-no-capture': true,
+    });
   });
 });
 
@@ -601,14 +774,30 @@ describe('touchPayload', () => {
   });
 });
 
-function touchEvent(leaf, { x = 50, y = 60, id = 0, touches = 1 } = {}) {
+function touchEvent(
+  leaf,
+  {
+    x = 50,
+    y = 60,
+    id = 0,
+    others = [],
+    changedOthers = [],
+    lifted = false,
+  } = {}
+) {
+  const touch = { identifier: id, pageX: x, pageY: y };
   return {
     _targetInst: leaf,
     nativeEvent: {
-      pageX: x,
-      pageY: y,
-      identifier: id,
-      touches: Array.from({ length: touches }),
+      ...touch,
+      touches: [
+        ...(lifted ? [] : [touch]),
+        ...others.map((identifier) => ({ identifier })),
+      ],
+      changedTouches: [
+        touch,
+        ...changedOthers.map((identifier) => ({ identifier })),
+      ],
     },
   };
 }
@@ -652,7 +841,7 @@ describe('createTouchCapture', () => {
     const { view, leaf } = mountCapture();
     view.onTouchStartCapture(touchEvent(leaf, { x: 50, y: 60 }));
     view.onTouchMoveCapture(touchEvent(leaf, { x: 52, y: 62 }));
-    view.onTouchEndCapture(touchEvent(leaf, { x: 53, y: 64, touches: 0 }));
+    view.onTouchEndCapture(touchEvent(leaf, { x: 53, y: 64, lifted: true }));
     expect(track).toHaveBeenCalledWith(AUTOCAPTURE_EVENT, {
       eventType: 'touch',
       label: 'Pressable',
@@ -675,15 +864,25 @@ describe('createTouchCapture', () => {
   });
 
   it('passes options through', () => {
-    const { view, leaf } = mountCapture({
-      maskAllText: true,
-      ignoreLabels: ['Text'],
-    });
+    const options = { maskAllText: true, ignoreLabels: ['Text'] };
+    const { view, leaf } = mountCapture(options, { ownerProps: options });
     view.onTouchStartCapture(touchEvent(leaf));
     view.onTouchEndCapture(touchEvent(leaf));
     const data = track.mock.calls[0][1];
     expect(data.text).toBeUndefined();
     expect(data.selector).toBe('Pressable[testID=book-btn]');
+  });
+
+  it('reads options from the committed props, not the instance', () => {
+    const { view, leaf } = mountCapture(
+      { maskAllText: false, maxElements: 5 },
+      { ownerProps: { maskAllText: true, maxElements: 1 } }
+    );
+    view.onTouchStartCapture(touchEvent(leaf));
+    view.onTouchEndCapture(touchEvent(leaf));
+    const data = track.mock.calls[0][1];
+    expect(data.text).toBeUndefined();
+    expect(data.selector).toBe('Text');
   });
 
   it('ignores a drag', () => {
@@ -702,27 +901,43 @@ describe('createTouchCapture', () => {
     expect(track).not.toHaveBeenCalled();
   });
 
-  it('ignores a multi-touch gesture until every finger is up', () => {
+  it('ignores a multi-touch gesture, whichever finger lifts first', () => {
     const { view, leaf } = mountCapture();
     view.onTouchStartCapture(touchEvent(leaf, { id: 0 }));
-    view.onTouchStartCapture(touchEvent(leaf, { id: 1, touches: 2 }));
-    view.onTouchEndCapture(touchEvent(leaf, { id: 1 }));
-    view.onTouchEndCapture(touchEvent(leaf, { id: 0 }));
+    view.onTouchStartCapture(touchEvent(leaf, { id: 1, others: [0] }));
+    view.onTouchEndCapture(
+      touchEvent(leaf, { id: 1, others: [0], lifted: true })
+    );
+    view.onTouchEndCapture(touchEvent(leaf, { id: 0, lifted: true }));
+
+    view.onTouchStartCapture(touchEvent(leaf, { id: 0 }));
+    view.onTouchStartCapture(touchEvent(leaf, { id: 1, others: [0] }));
+    view.onTouchEndCapture(
+      touchEvent(leaf, { id: 0, others: [1], lifted: true })
+    );
+    view.onTouchEndCapture(touchEvent(leaf, { id: 1, lifted: true }));
     expect(track).not.toHaveBeenCalled();
 
     view.onTouchStartCapture(touchEvent(leaf, { id: 2 }));
-    view.onTouchEndCapture(touchEvent(leaf, { id: 2 }));
+    view.onTouchEndCapture(touchEvent(leaf, { id: 2, lifted: true }));
     expect(track).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores a gesture whose second finger is only seen moving or ending', () => {
+  it('ignores a gesture whose other finger shows up in any touch list', () => {
     const { view, leaf } = mountCapture();
-    view.onTouchStartCapture(touchEvent(leaf, { id: 0 }));
-    view.onTouchMoveCapture(touchEvent(leaf, { id: 0, touches: 2 }));
-    view.onTouchEndCapture(touchEvent(leaf, { id: 0 }));
-
-    view.onTouchStartCapture(touchEvent(leaf, { id: 0 }));
-    view.onTouchEndCapture(touchEvent(leaf, { id: 0, touches: 2 }));
+    const gestures = [
+      [{ others: [7] }, {}, {}],
+      [{ changedOthers: [7] }, {}, {}],
+      [{}, { others: [7] }, {}],
+      [{}, { changedOthers: [7] }, {}],
+      [{}, {}, { others: [7] }],
+      [{}, {}, { changedOthers: [7] }],
+    ];
+    for (const [start, move, end] of gestures) {
+      view.onTouchStartCapture(touchEvent(leaf, start));
+      view.onTouchMoveCapture(touchEvent(leaf, move));
+      view.onTouchEndCapture(touchEvent(leaf, { lifted: true, ...end }));
+    }
     expect(track).not.toHaveBeenCalled();
   });
 
@@ -734,21 +949,32 @@ describe('createTouchCapture', () => {
     expect(track).not.toHaveBeenCalled();
   });
 
-  it('reads the touch from changedTouches when the event has no pageX', () => {
+  it('finds the fiber through the Fabric instance handle', () => {
     const { view, leaf } = mountCapture();
-    const webEvent = (x) => ({
-      target: { __reactFiber$xyz: leaf },
-      nativeEvent: {
-        touches: [{}],
-        changedTouches: [{ pageX: x, pageY: 10, identifier: 7 }],
-      },
-    });
-    view.onTouchStartCapture(webEvent(10));
-    view.onTouchEndCapture(webEvent(12));
-    expect(track).toHaveBeenCalledWith(
-      AUTOCAPTURE_EVENT,
-      expect.objectContaining({ label: 'Pressable', x: '12' })
-    );
+    const fabricEvent = () => {
+      const event = touchEvent(leaf);
+      delete event._targetInst;
+      event.target = { __internalInstanceHandle: leaf };
+      return event;
+    };
+    view.onTouchStartCapture(fabricEvent());
+    view.onTouchEndCapture(fabricEvent());
+    expect(track).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a plain view without capture on web', () => {
+    Platform.OS = 'web';
+    try {
+      const child = { type: 'Child' };
+      const element = new TouchCapture({ children: child }).render();
+      expect(element.type).toBe('View');
+      expect(element.props.children).toBe(child);
+      expect(element.props.style).toEqual({ flex: 1 });
+      expect(element.props.onTouchStartCapture).toBeUndefined();
+      expect(element.props.onTouchEndCapture).toBeUndefined();
+    } finally {
+      Platform.OS = 'ios';
+    }
   });
 
   it('sends nothing until enabled', () => {

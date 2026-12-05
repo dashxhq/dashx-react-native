@@ -1,6 +1,6 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import NativeDashXReactNative from './src/NativeDashXReactNative';
-import { createTouchCapture } from './src/touchCapture';
+import { createTouchCapture, DashXNoCapture } from './src/touchCapture';
 
 function getLinkingError() {
   return (
@@ -322,5 +322,7 @@ export const DashXTouchCapture = createTouchCapture({
   currentScreen: () => _currentScreen,
   track: (event, data) => DashX.track(event, data),
 });
+
+export { DashXNoCapture };
 
 export default DashX;

@@ -1,5 +1,5 @@
 import { Component, createElement } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 export const AUTOCAPTURE_EVENT = '$autocapture';
 
@@ -13,13 +13,27 @@ const MAX_FIBER_STEPS = 1000;
 
 const MAX_SIBLING_VISITS = 10000;
 
+// Only a guard against a corrupt sibling list; React's lists are finite and acyclic.
+const MAX_SIBLING_VISITS_ABOVE_OWNER = 1000000;
+
 const MAX_TEXT_FIBERS = 50;
 
 const MAX_TEXT_LENGTH = 255;
 
+// Text is collected past the cutoff so a number straddling it is still redacted.
+const MAX_TEXT_LOOKAHEAD = 300;
+
 const MAX_CLEAN_INPUT = 1024;
 
+const MAX_STYLE_VISITS = 100;
+
+const MAX_TOUCHES = 20;
+
 const HOST_ROOT_TAG = 3;
+
+const HOST_PORTAL_TAG = 4;
+
+const OFFSCREEN_TAGS = new Set([22, 23]);
 
 // Card numbers and US social security numbers, with or without separators.
 const SENSITIVE_TEXT = /\b(?:\d[ -]?){13,19}\b|\b\d{3}-\d{2}-\d{4}\b/;
@@ -131,10 +145,56 @@ function optedOut(fiber) {
   return props !== null && Boolean(props['dx-no-capture']);
 }
 
-// `_targetInst` and the fallbacks can hold the stale copy of a fiber after a re-render, whose
-// props and return pointers lag the committed tree. Only the root's `current` and the committed
-// child lists below it are authoritative, so each ancestor is re-resolved from the top down.
-export function committedPath(fiber) {
+function styleHides(style) {
+  let display;
+  let visibility;
+  let visits = 0;
+  const stack = [style];
+  while (stack.length > 0 && visits < MAX_STYLE_VISITS) {
+    const item = stack.pop();
+    visits += 1;
+    if (Array.isArray(item)) {
+      for (let i = 0; i < item.length && i < MAX_STYLE_VISITS; i++) {
+        stack.push(item[i]);
+      }
+    } else if (item && typeof item === 'object') {
+      if (display === undefined && 'display' in item) display = item.display;
+      if (visibility === undefined && 'visibility' in item) {
+        visibility = item.visibility;
+      }
+    }
+  }
+  return display === 'none' || visibility === 'hidden';
+}
+
+// Suspense keeps the primary children of a shown fallback mounted inside a hidden Offscreen fiber.
+function isHidden(fiber) {
+  const props = propsOf(fiber);
+  if (OFFSCREEN_TAGS.has(fiber.tag)) {
+    return (
+      (fiber.memoizedState !== null && fiber.memoizedState !== undefined) ||
+      (props !== null && props.mode === 'hidden')
+    );
+  }
+  return (
+    typeof fiber.type === 'string' &&
+    props !== null &&
+    (props.hidden === true || styleHides(props.style))
+  );
+}
+
+function rendersElsewhere(fiber) {
+  return (
+    fiber.tag === HOST_PORTAL_TAG ||
+    (typeof fiber.type === 'string' && /modalhostview/i.test(fiber.type))
+  );
+}
+
+// `_targetInst` and the Fabric fallback can hold the stale copy of a fiber after a re-render,
+// whose props and return pointers lag the committed tree. Only the root's `current` and the
+// committed child lists below it are authoritative, so each ancestor is re-resolved from the top
+// down. Below the capture owner the scan fails closed at a fixed budget.
+export function committedPath(fiber, owner = null) {
   const path = [];
   for (let f = fiber; f; f = f.return) {
     if (path.length >= MAX_FIBER_STEPS) return null;
@@ -145,14 +205,22 @@ export function committedPath(fiber) {
   let current = top.stateNode.current;
   if (!current || (current !== top && current !== top.alternate)) return null;
 
+  const ownerIndex = owner ? path.findIndex((f) => f.stateNode === owner) : -1;
   const resolved = [current];
   let visits = 0;
   for (let i = path.length - 2; i >= 0; i--) {
     const wanted = path[i];
+    const alternate = wanted.alternate;
+    const limit =
+      i >= ownerIndex && ownerIndex !== -1
+        ? MAX_SIBLING_VISITS_ABOVE_OWNER
+        : MAX_SIBLING_VISITS;
     let child = current.child;
-    while (child && child !== wanted && child !== wanted.alternate) {
-      visits += 1;
-      if (visits > MAX_SIBLING_VISITS) return null;
+    let scanned = 0;
+    while (child && child !== wanted && child !== alternate) {
+      scanned += 1;
+      if (i < ownerIndex || ownerIndex === -1) visits += 1;
+      if (scanned > limit || visits > MAX_SIBLING_VISITS) return null;
       child = child.sibling;
     }
     if (!child) return null;
@@ -163,7 +231,7 @@ export function committedPath(fiber) {
 }
 
 function describeFiber(fiber, props) {
-  // Host fibers (RCTView, RCTText, div) repeat the props of the component that rendered them.
+  // Host fibers (RCTView, RCTText) repeat the props of the component that rendered them.
   if (typeof fiber.type === 'string') return null;
 
   const explicitLabel =
@@ -195,19 +263,20 @@ function describeFiber(fiber, props) {
       present(props.nativeID) ||
       present(accessibilityLabel) ||
       present(explicitLabel),
-    parts: [
-      {
-        fiber,
-        isTarget,
-        accessibilityLabel,
-        captureText: Boolean(props['dx-capture-text']),
-      },
-    ],
+    parts: [{ fiber, props, isTarget, accessibilityLabel }],
   };
 }
 
 function shares(inner, outer, key) {
   return present(inner[key]) && inner[key] === outer[key];
+}
+
+function sharesHandler(innerProps, outerProps) {
+  return PRESS_HANDLERS.some(
+    (key) =>
+      typeof innerProps[key] === 'function' &&
+      innerProps[key] === outerProps[key]
+  );
 }
 
 // Components forward their props to the views they render (Pressable to View, a custom button to
@@ -221,29 +290,38 @@ function sameElement(inner, outer) {
       shares(inner, outer, 'nativeID') ||
       shares(inner, outer, 'accessibilityLabel') ||
       shares(inner, outer, 'explicitLabel') ||
-      PRESS_HANDLERS.some(
-        (key) =>
-          typeof inner.props[key] === 'function' &&
-          inner.props[key] === outer.props[key]
-      ) ||
+      sharesHandler(inner.props, outer.props) ||
       (!inner.hasHandler && shares(inner, outer, 'role')))
   );
 }
 
-// Merging only attributes the element. Text and accessibility labels, and the consent to send
-// them, stay on the parts that carry them.
-function merge(inner, outer) {
-  const merged = {
-    ...outer,
-    hasHandler: inner.hasHandler || outer.hasHandler,
-    isTarget: inner.isTarget || outer.isTarget,
-    notable: inner.notable || outer.notable,
-    parts: inner.parts.concat(outer.parts),
-  };
+function absorb(run, outer) {
   for (const key of ATTRIBUTION_FIELDS) {
-    if (!present(merged[key])) merged[key] = inner[key];
+    if (present(outer[key])) run[key] = outer[key];
   }
-  return merged;
+  run.props = outer.props;
+  run.hasHandler = run.hasHandler || outer.hasHandler;
+  run.isTarget = run.isTarget || outer.isTarget;
+  run.notable = run.notable || outer.notable;
+  for (const part of outer.parts) run.parts.push(part);
+}
+
+function conflicts(a, b) {
+  return present(a) && present(b) && a !== b;
+}
+
+// Consent and text belong to the nearest touch target and to fibers it provably forwards to or
+// from: one props object or one press handler. A shared role is not proof.
+function consentGroup(target) {
+  const nearest = target.parts.find((part) => part.isTarget);
+  return target.parts.filter(
+    (part) =>
+      part === nearest ||
+      (!conflicts(part.props.testID, nearest.props.testID) &&
+        !conflicts(part.props.nativeID, nearest.props.nativeID) &&
+        (part.props === nearest.props ||
+          sharesHandler(part.props, nearest.props)))
+  );
 }
 
 function labelOf(entry) {
@@ -256,40 +334,50 @@ function selectorPart(entry) {
   return testID ? `${label}[testID=${testID}]` : label;
 }
 
-// Raw text is the only fiber whose memoizedProps is a string. Opted-out and input subtrees are
-// pruned before anything under them is read.
+// Raw text is the only fiber whose memoizedProps is a string. Raw text under one native text block
+// (nested Text is inline) is joined as is; separate blocks get a space. Opted-out, input, hidden
+// and portal subtrees are pruned before anything under them is read.
 function textOf(fiber) {
-  const parts = [];
-  let remaining = MAX_TEXT_LENGTH;
+  let text = '';
+  let lastBlock;
   let visited = 0;
-  const stack = fiber.child ? [fiber.child] : [];
-  while (stack.length > 0 && remaining > 0 && visited < MAX_TEXT_FIBERS) {
-    const node = stack.pop();
+  const stack = fiber.child ? [[fiber.child, null]] : [];
+  while (
+    stack.length > 0 &&
+    text.length < MAX_TEXT_LOOKAHEAD &&
+    visited < MAX_TEXT_FIBERS
+  ) {
+    const [node, block] = stack.pop();
     visited += 1;
-    if (node.sibling) stack.push(node.sibling);
+    if (node.sibling) stack.push([node.sibling, block]);
     const props = node.memoizedProps;
     if (typeof props === 'string' || typeof props === 'number') {
-      const text = String(props).slice(0, remaining);
-      parts.push(text);
-      remaining -= text.length;
-    } else if (node.child && !optedOut(node) && !isInput(node)) {
-      stack.push(node.child);
+      if (text && block !== lastBlock) text += ' ';
+      text += String(props).slice(0, MAX_TEXT_LOOKAHEAD - text.length);
+      lastBlock = block;
+    } else if (
+      node.child &&
+      !optedOut(node) &&
+      !isInput(node) &&
+      !isHidden(node) &&
+      !rendersElsewhere(node)
+    ) {
+      const opensBlock =
+        typeof node.type === 'string' && node.type !== 'RCTVirtualText';
+      stack.push([node.child, opensBlock ? node : block]);
     }
   }
-  return parts.length > 0 ? parts.join(' ') : undefined;
+  return text || undefined;
 }
 
-// `_targetInst` is set by both React Native renderers and by react-dom. Without it, a Fabric
-// public instance holds its fiber in `__internalInstanceHandle` and a react-native-web DOM node
-// in a `__reactFiber$<random>` key.
+// `_targetInst` is set by both React Native renderers. Without it, a Fabric public instance holds
+// its fiber in `__internalInstanceHandle`.
 export function fiberFromEvent(event) {
   if (!event) return null;
   if (event._targetInst) return event._targetInst;
   const target = event.target;
   if (!target || typeof target !== 'object') return null;
-  if (target.__internalInstanceHandle) return target.__internalInstanceHandle;
-  const key = Object.keys(target).find((k) => k.startsWith('__reactFiber$'));
-  return key ? target[key] : null;
+  return target.__internalInstanceHandle || null;
 }
 
 function maxElementsOf(value) {
@@ -297,11 +385,17 @@ function maxElementsOf(value) {
   return Math.min(Math.floor(value), MAX_ELEMENTS_LIMIT);
 }
 
+// With an owner, options come from its committed props: a render that suspends before commit has
+// already updated the instance's `this.props`.
 export function describeTouch(fiber, options = {}, owner = null) {
-  const path = committedPath(fiber);
+  const path = committedPath(fiber, owner);
   if (!path) return null;
-  if (owner && !path.some((f) => f.stateNode === owner)) return null;
-  if (path.some(optedOut)) return null;
+  if (owner) {
+    const ownerFiber = path.find((f) => f.stateNode === owner);
+    if (!ownerFiber) return null;
+    options = propsOf(ownerFiber) || {};
+  }
+  if (path.some((f) => optedOut(f) || isHidden(f))) return null;
 
   const maxElements = maxElementsOf(options.maxElements);
   const ignored = new Set(
@@ -323,7 +417,7 @@ export function describeTouch(fiber, options = {}, owner = null) {
     const entry = describeFiber(f, props);
     if (!entry) continue;
     if (run && sameElement(run, entry)) {
-      run = merge(run, entry);
+      absorb(run, entry);
     } else if (!run || entry.notable) {
       if (run) finish(run);
       run = entry;
@@ -332,24 +426,28 @@ export function describeTouch(fiber, options = {}, owner = null) {
   if (run) finish(run);
   if (!target) return null;
 
-  const outermost = path.indexOf(target.parts[target.parts.length - 1].fiber);
-  const inInput = path.slice(0, outermost + 1).some(isInput);
   let text;
   let accessibilityLabel;
-  if (!inInput) {
+  if (!path.some(isInput)) {
+    const group = consentGroup(target);
     const textPart = options.maskAllText
-      ? target.parts.find((part) => part.captureText)
-      : target.parts.find((part) => part.isTarget);
+      ? group.find((part) => part.props['dx-capture-text'])
+      : group.find((part) => part.isTarget);
     text = textPart ? clean(textOf(textPart.fiber)) : undefined;
 
-    const labelPart = target.parts.find((part) =>
-      present(part.accessibilityLabel)
-    );
-    if (labelPart && (!options.maskAllText || labelPart.captureText)) {
+    const labelPart = group.find((part) => present(part.accessibilityLabel));
+    if (
+      labelPart &&
+      (!options.maskAllText || labelPart.props['dx-capture-text'])
+    ) {
       accessibilityLabel = clean(labelPart.accessibilityLabel);
     }
   }
 
+  const selector = [];
+  for (let i = chain.length - 1; i >= 0; i--) {
+    selector.push(selectorPart(chain[i]));
+  }
   return compact({
     label: clean(labelOf(target)) || clean(target.name) || 'Unknown',
     text,
@@ -357,7 +455,7 @@ export function describeTouch(fiber, options = {}, owner = null) {
     accessibilityLabel,
     role: clean(target.role),
     nativeID: clean(target.nativeID),
-    selector: chain.slice().reverse().map(selectorPart).join(' > '),
+    selector: selector.join(' > '),
   });
 }
 
@@ -380,15 +478,28 @@ export function touchPayload(description, touch, screen) {
 }
 
 function touchOf(nativeEvent) {
-  if (!nativeEvent) return null;
-  if (typeof nativeEvent.pageX === 'number') return nativeEvent;
-  const touch = nativeEvent.changedTouches && nativeEvent.changedTouches[0];
-  return touch && typeof touch.pageX === 'number' ? touch : null;
+  return nativeEvent && typeof nativeEvent.pageX === 'number'
+    ? nativeEvent
+    : null;
 }
 
-function activeTouches(nativeEvent) {
-  const touches = nativeEvent && nativeEvent.touches;
-  return touches && typeof touches.length === 'number' ? touches.length : 0;
+function hasOtherTouch(nativeEvent, identifier) {
+  for (const list of [nativeEvent.touches, nativeEvent.changedTouches]) {
+    if (!list || typeof list.length !== 'number') continue;
+    for (let i = 0; i < list.length && i < MAX_TOUCHES; i++) {
+      const touch = list[i];
+      if (touch && touch.identifier !== identifier) return true;
+    }
+  }
+  return false;
+}
+
+export function DashXNoCapture(props) {
+  return createElement(View, {
+    ...props,
+    'collapsable': false,
+    'dx-no-capture': true,
+  });
 }
 
 export function createTouchCapture({ isEnabled, currentScreen, track }) {
@@ -400,19 +511,17 @@ export function createTouchCapture({ isEnabled, currentScreen, track }) {
         const nativeEvent = event && event.nativeEvent;
         const touch = touchOf(nativeEvent);
         if (!touch) return;
-        const fingers = activeTouches(nativeEvent) || 1;
-        if (!this.gesture || fingers <= 1) {
-          this.gesture = {
-            pageX: touch.pageX,
-            pageY: touch.pageY,
-            ids: new Set(),
-            rejected: false,
-          };
-        }
-        this.gesture.ids.add(touch.identifier);
-        if (fingers > 1 || this.gesture.ids.size > 1) {
+        const multi = hasOtherTouch(nativeEvent, touch.identifier);
+        if (multi && this.gesture) {
           this.gesture.rejected = true;
+          return;
         }
+        this.gesture = {
+          pageX: touch.pageX,
+          pageY: touch.pageY,
+          identifier: touch.identifier,
+          rejected: multi,
+        };
       } catch {
         this.gesture = null;
       }
@@ -427,8 +536,9 @@ export function createTouchCapture({ isEnabled, currentScreen, track }) {
         const nativeEvent = event && event.nativeEvent;
         const touch = touchOf(nativeEvent);
         if (
-          activeTouches(nativeEvent) > 1 ||
-          (touch && !isTap(gesture, touch))
+          !touch ||
+          hasOtherTouch(nativeEvent, gesture.identifier) ||
+          !isTap(gesture, touch)
         ) {
           gesture.rejected = true;
         }
@@ -443,19 +553,15 @@ export function createTouchCapture({ isEnabled, currentScreen, track }) {
         const nativeEvent = event && event.nativeEvent;
         const touch = touchOf(nativeEvent);
         if (!gesture || !touch) return;
-        gesture.ids.delete(touch.identifier);
-        if (activeTouches(nativeEvent) > 1) gesture.rejected = true;
-        if (gesture.ids.size > 0) return;
+        if (hasOtherTouch(nativeEvent, gesture.identifier)) {
+          gesture.rejected = true;
+        }
         this.gesture = null;
+        // Native move events can be coalesced, so the end point is checked too.
         if (gesture.rejected || !isTap(gesture, touch)) return;
         if (!isEnabled()) return;
 
-        const { maskAllText, ignoreLabels, maxElements } = this.props;
-        const description = describeTouch(
-          fiberFromEvent(event),
-          { maskAllText, ignoreLabels, maxElements },
-          this
-        );
+        const description = describeTouch(fiberFromEvent(event), {}, this);
         if (!description) return;
         track(
           AUTOCAPTURE_EVENT,
@@ -472,10 +578,14 @@ export function createTouchCapture({ isEnabled, currentScreen, track }) {
 
     render() {
       const { style, children } = this.props;
+      const rootStyle = style ? [ROOT_STYLE, style] : ROOT_STYLE;
+      if (Platform.OS === 'web') {
+        return createElement(View, { style: rootStyle }, children);
+      }
       return createElement(
         View,
         {
-          style: style ? [ROOT_STYLE, style] : ROOT_STYLE,
+          style: rootStyle,
           onTouchStartCapture: this.onTouchStart,
           onTouchMoveCapture: this.onTouchMove,
           onTouchEndCapture: this.onTouchEnd,
