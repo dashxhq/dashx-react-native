@@ -1,7 +1,7 @@
 {
   "name": "@dashx/react-native",
   "title": "DashX React Native",
-  "version": "1.5.5",
+  "version": "1.6.0",
   "description": "DashX SDK for React Native",
   "main": "index.js",
   "types": "index.d.ts",
@@ -35,7 +35,7 @@
   },
   "scripts": {
     "test": "jest",
-    "lint": "eslint index.js && yarn run check-bridge-shim",
+    "lint": "eslint index.js src/touchCapture.js && yarn run check-bridge-shim",
     "sync-bridge-shim": "node scripts/generate-bridge-shim.js",
     "check-bridge-shim": "node scripts/generate-bridge-shim.js && git diff --exit-code ios/DashXReactNative.mm",
     "check-package": "node scripts/check-package.js",
