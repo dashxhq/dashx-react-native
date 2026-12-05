@@ -160,7 +160,7 @@ import { DashXNoCapture } from '@dashx/react-native';
 </DashXNoCapture>
 ```
 
-Taps are read from React Native's own touch events, so a control that handles touches natively, such as a gesture-handler button, may not be captured. React Native Web is not supported: on web, `DashXTouchCapture` renders its children in a plain `View` and captures nothing.
+Taps are read from React Native's own touch events, so a control that handles touches natively, such as React Native's `Switch`, is not captured. Gesture-handler buttons are captured unless a native gesture cancels the touch first. React Native Web is not supported: on web, `DashXTouchCapture` renders its children in a plain `View` and captures nothing.
 
 ## Deep linking and push navigation
 
