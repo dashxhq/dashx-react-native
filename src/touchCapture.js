@@ -57,12 +57,6 @@ const INTERACTIVE_ROLES = new Set([
   'treeitem',
 ]);
 
-const TEXT_INPUT_HOSTS = new Set([
-  'RCTSinglelineTextInputView',
-  'RCTMultilineTextInputView',
-  'AndroidTextInput',
-]);
-
 const ATTRIBUTION_FIELDS = [
   'name',
   'explicitLabel',
@@ -125,15 +119,23 @@ function isTextInputType(type, depth = 0) {
   );
 }
 
+// A compound field can render a tappable copy of its value beside its TextInput rather than
+// around it, so a component that edits a string value counts as an input too.
 function isInput(fiber) {
   const type = fiber.type;
   if (typeof type === 'string') {
-    if (TEXT_INPUT_HOSTS.has(type)) return true;
+    if (/textinput/i.test(type)) return true;
   } else if (isTextInputType(fiber.elementType) || isTextInputType(type)) {
     return true;
   }
   const props = propsOf(fiber);
-  return props !== null && Boolean(props.secureTextEntry);
+  return (
+    props !== null &&
+    (Boolean(props.secureTextEntry) ||
+      (typeof props.onChangeText === 'function' &&
+        (typeof props.value === 'string' ||
+          typeof props.defaultValue === 'string')))
+  );
 }
 
 function optedOut(fiber) {

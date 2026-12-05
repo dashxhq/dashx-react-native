@@ -110,6 +110,7 @@ function View() {}
 const TextInput = mockTextInput;
 function AuthProvider() {}
 function PasswordField() {}
+function CodeField() {}
 function Switch() {}
 function Slider() {}
 function BookButton() {}
@@ -700,6 +701,7 @@ describe('describeTouch', () => {
         [(c) => c[0], 'RCTSinglelineTextInputView'],
         [(c) => c[0], 'RCTMultilineTextInputView'],
         [(c) => c[0], 'AndroidTextInput'],
+        [(c) => c[0], 'AcmeTextInput'],
         [(c) => fiber(PasswordField, { secureTextEntry: true }, c)],
       ];
       for (const [wrap, leafType] of cases) {
@@ -721,6 +723,28 @@ describe('describeTouch', () => {
         ])
       );
       const description = describeTouch(leaf);
+      expect(description.text).toBeUndefined();
+      expect(description.accessibilityLabel).toBeUndefined();
+    });
+
+    it('sends no text or label from a code field showing its value beside its TextInput', () => {
+      const leaf = fiber(View, {});
+      mount(
+        fiber(CodeField, { value: '872931', onChangeText: () => {} }, [
+          fiber(
+            Pressable,
+            { onPress: () => {}, accessibilityLabel: 'Edit code 872931' },
+            [leaf, label('872931')]
+          ),
+          fiber(TextInput, { value: '872931', onChangeText: () => {} }, [
+            fiber(TextInput.render, {}, [
+              fiber('RCTSinglelineTextInputView', {}),
+            ]),
+          ]),
+        ])
+      );
+      const description = describeTouch(leaf);
+      expect(description.label).toBe('Pressable');
       expect(description.text).toBeUndefined();
       expect(description.accessibilityLabel).toBeUndefined();
     });
@@ -784,6 +808,10 @@ describe('describeTouch', () => {
         ]),
         fiber('RCTMultilineTextInputView', {}, [rawText('notes')]),
         fiber('AndroidTextInput', {}, [rawText('native')]),
+        fiber('AcmeTextInput', {}, [rawText('custom')]),
+        fiber(CodeField, { defaultValue: '1234', onChangeText: () => {} }, [
+          label('1234'),
+        ]),
         fiber(PasswordField, { secureTextEntry: true }, [label('hunter2')]),
         fiber(View, { editable: false, value: 'x' }, [label('Kept')]),
       ]);
