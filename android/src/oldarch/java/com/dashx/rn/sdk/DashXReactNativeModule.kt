@@ -42,6 +42,15 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
     fun screen(screenName: String, data: ReadableMap?) = impl.screen(screenName, data)
 
     @ReactMethod
+    fun setCampaign(campaign: ReadableMap) = impl.setCampaign(campaign)
+
+    @ReactMethod
+    fun setCampaignFromUrl(url: String) = impl.setCampaignFromUrl(url)
+
+    @ReactMethod
+    fun clearCampaign() = impl.clearCampaign()
+
+    @ReactMethod
     fun fetchRecord(urn: String, options: ReadableMap?, promise: Promise) =
         impl.fetchRecord(urn, options, promise)
 

@@ -29,6 +29,12 @@ RCT_EXTERN_METHOD(track:(NSString *)event data:(id _Nullable)data);
 
 RCT_EXTERN_METHOD(screen:(NSString *)screenName data:(id _Nullable)data);
 
+RCT_EXTERN_METHOD(setCampaign:(NSDictionary *)campaign);
+
+RCT_EXTERN_METHOD(setCampaignFromUrl:(NSString *)url);
+
+RCT_EXTERN_METHOD(clearCampaign);
+
 RCT_EXTERN_METHOD(fetchRecord:(NSString *)urn options:(id _Nullable)options resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
 RCT_EXTERN_METHOD(searchRecords:(NSString *)resource options:(id _Nullable)options resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);

@@ -27,6 +27,16 @@ export interface IdentifyOptions {
 
 export type LogLevel = 0 | 1 | 2;
 
+/** utm_* values, by the event context's `campaign` field names. */
+export interface CampaignOptions {
+  source?: string;
+  medium?: string;
+  /** utm_campaign */
+  name?: string;
+  term?: string;
+  content?: string;
+}
+
 export interface FetchRecordOptions {
   preview?: boolean;
   language?: string;
@@ -116,8 +126,9 @@ export interface DashXInstance {
 
   /**
    * Set user identity using a UID and authentication token. Both are
-   * nullable — passing `null` clears that field on the native SDK. Empty
-   * strings are forwarded as-is (no coercion to `null`).
+   * nullable. A `null` uid clears the identity. On iOS a `null` token for the
+   * current uid keeps the held token; `reset()` clears it. Empty strings are
+   * forwarded as-is (no coercion to `null`).
    */
   setIdentity(uid: string | null, token?: string | null): void;
 
@@ -135,6 +146,30 @@ export interface DashXInstance {
    * Track a screen view with optional metadata.
    */
   screen(screenName: string, data?: Record<string, unknown>): void;
+
+  /**
+   * Attribute this session's events to a campaign, as the web SDK does with a
+   * landing page's utm_* parameters. The campaign replaces any earlier one and
+   * is sent as the event context's `campaign` until the session ends: 30
+   * minutes without an event, 24 hours after it started, or `reset()`. Does
+   * nothing when every value is empty.
+   */
+  setCampaign(campaign: CampaignOptions): void;
+
+  /**
+   * Set the campaign from a URL's utm_source, utm_medium, utm_campaign,
+   * utm_term and utm_content query parameters, as `setCampaign` does. A URL
+   * with none of them keeps the current campaign. Deep links and notification
+   * taps the native SDKs process set the campaign themselves, so call this
+   * only for links that reach the app another way.
+   */
+  setCampaignFromUrl(url: string): void;
+
+  /**
+   * Stop attributing events to the campaign set by `setCampaign` or
+   * `setCampaignFromUrl`.
+   */
+  clearCampaign(): void;
 
   /**
    * Fetch a single record by URN (e.g. "article/123") with optional preview, language, fields, include, exclude.
@@ -304,7 +339,10 @@ export interface DashXInstance {
   getNotificationPermissionStatus(): Promise<NotificationPermissionStatus>;
 
   /**
-   * Register a listener for deep link / universal link events dispatched by the SDK.
+   * Register a listener for links the SDK passes on: on iOS, links from
+   * notification taps and `processURL` calls that forward. Links iOS delivers
+   * to the app (universal links, custom schemes) are not passed here; route
+   * them with `Linking`.
    * Returns a subscription that can be removed via `.remove()`.
    */
   onLinkReceived(callback: (url: string) => void): EmitterSubscription;

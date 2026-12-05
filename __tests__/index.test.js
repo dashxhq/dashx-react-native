@@ -5,6 +5,9 @@ const mockNativeModule = {
   reset: jest.fn(),
   track: jest.fn(),
   screen: jest.fn(),
+  setCampaign: jest.fn(),
+  setCampaignFromUrl: jest.fn(),
+  clearCampaign: jest.fn(),
   fetchRecord: jest.fn(),
   searchRecords: jest.fn(),
   fetchStoredPreferences: jest.fn(),
@@ -201,6 +204,81 @@ describe('screen', () => {
 
   it('throws if screenName is missing', () => {
     expect(() => DashX.screen(null)).toThrow('screenName is required');
+  });
+});
+
+// --- campaign ---
+
+describe('campaign', () => {
+  it('forwards every string campaign field to native setCampaign', () => {
+    const campaign = {
+      source: 'newsletter',
+      medium: 'email',
+      name: 'spring',
+      term: 'shoes',
+      content: 'banner',
+    };
+    DashX.setCampaign(campaign);
+    expect(mockNativeModule.setCampaign).toHaveBeenCalledWith(campaign);
+  });
+
+  it('drops non-string and unknown campaign fields', () => {
+    DashX.setCampaign({
+      source: 'newsletter',
+      name: 'spring',
+      medium: null,
+      term: 3,
+      extra: 'x',
+    });
+    expect(mockNativeModule.setCampaign).toHaveBeenCalledWith({
+      source: 'newsletter',
+      name: 'spring',
+    });
+  });
+
+  it('throws if campaign is not a plain object', () => {
+    expect(() => DashX.setCampaign(null)).toThrow('campaign must be an object');
+    expect(() => DashX.setCampaign('spring')).toThrow(
+      'campaign must be an object'
+    );
+    expect(() => DashX.setCampaign([])).toThrow('campaign must be an object');
+    expect(mockNativeModule.setCampaign).not.toHaveBeenCalled();
+  });
+
+  it('forwards URLs and clears through native', () => {
+    DashX.setCampaignFromUrl('myapp://home?utm_source=ads');
+    DashX.clearCampaign();
+    expect(mockNativeModule.setCampaignFromUrl).toHaveBeenCalledWith(
+      'myapp://home?utm_source=ads'
+    );
+    expect(mockNativeModule.clearCampaign).toHaveBeenCalled();
+  });
+
+  it('throws if url is missing or not a string', () => {
+    for (const url of ['', null, undefined, 42, {}]) {
+      expect(() => DashX.setCampaignFromUrl(url)).toThrow(
+        'url is required and must be a string'
+      );
+    }
+    expect(mockNativeModule.setCampaignFromUrl).not.toHaveBeenCalled();
+  });
+
+  it('calls native on Android as well as iOS', () => {
+    const { Platform } = require('react-native');
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      DashX.setCampaign({ source: 'ads' });
+      DashX.setCampaignFromUrl('myapp://home?utm_source=ads');
+      DashX.clearCampaign();
+    } finally {
+      Platform.OS = os;
+    }
+    expect(mockNativeModule.setCampaign).toHaveBeenCalledWith({
+      source: 'ads',
+    });
+    expect(mockNativeModule.setCampaignFromUrl).toHaveBeenCalled();
+    expect(mockNativeModule.clearCampaign).toHaveBeenCalled();
   });
 });
 

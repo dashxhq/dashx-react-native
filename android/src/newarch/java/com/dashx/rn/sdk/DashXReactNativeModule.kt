@@ -33,6 +33,12 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
 
     override fun screen(screenName: String, data: ReadableMap?) = impl.screen(screenName, data)
 
+    override fun setCampaign(campaign: ReadableMap) = impl.setCampaign(campaign)
+
+    override fun setCampaignFromUrl(url: String) = impl.setCampaignFromUrl(url)
+
+    override fun clearCampaign() = impl.clearCampaign()
+
     override fun fetchRecord(urn: String, options: ReadableMap?, promise: Promise) =
         impl.fetchRecord(urn, options, promise)
 
