@@ -132,7 +132,25 @@ A tap is a single finger that never moves more than 10 points from where it went
 | `screen` | The last screen name passed to `DashX.screen` (or sent by `trackNavigation`), cleared when `configure` is called with a different public key, environment or base URI |
 | `x`, `y` | The touch's React Native `pageX` and `pageY` when the finger lifted, rounded to whole numbers |
 
-`text` is read only from text rendered inside the element, never from its props. Nested `Text` is joined inline and separate `Text` elements are separated by a space. Text inside a `dx-no-capture` element, a hidden view (`display: 'none'`, a suspended Suspense boundary), a portal or a `Modal` is skipped, and so is text inside an input. Inputs are React Native's `TextInput` (including components that wrap it), native views whose name contains `TextInput`, any component with `secureTextEntry`, and any component with an `onChangeText` function and a string `value` or `defaultValue`, such as a code field that shows its value beside a hidden `TextInput`. When an input is anywhere around the tapped element, neither `text` nor `accessibilityLabel` is sent. A third-party input that is not built on `TextInput` is not detected, so wrap it in `DashXNoCapture`. Taps inside a hidden view send nothing. Text is never sent when it contains a card number (13 to 19 digits, optionally separated by single spaces or hyphens, e.g. `4111 1111 1111 1111`) or a US social security number written with hyphens (`123-45-6789`); it is checked before being cut to 255 characters, so a number across the cutoff is caught. Other numbers, such as a nine-digit number without hyphens, are not detected, so mask screens that show them.
+`text` is read only from text rendered inside the element, never from its props. Nested `Text` is joined inline and separate `Text` elements are separated by a space. Text inside a hidden view (`display: 'none'`, a suspended Suspense boundary), a portal or a `Modal` is skipped, and taps inside a hidden view send nothing.
+
+#### Privacy
+
+Text and accessibility labels are captured by default. These are skipped automatically:
+
+- Inputs built on React Native's `TextInput` (including components that wrap it), native views whose name contains `TextInput`, and any component with `secureTextEntry`. A tap inside one sends neither `text` nor `accessibilityLabel`, and their text is never read for a touchable around them.
+- Anything inside `DashXNoCapture` or an element with `dx-no-capture`.
+- Text containing a card number (13 to 19 digits, optionally separated by single spaces or hyphens, e.g. `4111 1111 1111 1111`) or a US social security number written with hyphens (`123-45-6789`). It is checked before being cut to 255 characters, so a number across the cutoff is caught. Other numbers, such as a nine-digit number without hyphens, are not detected.
+
+Fields that show typed or sensitive values outside a `TextInput` are not detected: OTP and code fields that render each digit in their own views, masked card displays, and custom inputs. Wrap them in `DashXNoCapture`, or turn on `maskAllText` and add `dx-capture-text` to the buttons you want text for.
+
+```jsx
+<DashXNoCapture>
+  <OtpInput length={6} onComplete={verify} />
+</DashXNoCapture>
+```
+
+For apps that handle health, financial or other personal data, use `maskAllText`.
 
 Options:
 

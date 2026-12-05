@@ -110,7 +110,7 @@ function View() {}
 const TextInput = mockTextInput;
 function AuthProvider() {}
 function PasswordField() {}
-function CodeField() {}
+function SearchBar() {}
 function Switch() {}
 function Slider() {}
 function BookButton() {}
@@ -727,26 +727,27 @@ describe('describeTouch', () => {
       expect(description.accessibilityLabel).toBeUndefined();
     });
 
-    it('sends no text or label from a code field showing its value beside its TextInput', () => {
+    it('keeps text and label for a button beside a TextInput in a search bar', () => {
       const leaf = fiber(View, {});
       mount(
-        fiber(CodeField, { value: '872931', onChangeText: () => {} }, [
-          fiber(
-            Pressable,
-            { onPress: () => {}, accessibilityLabel: 'Edit code 872931' },
-            [leaf, label('872931')]
-          ),
-          fiber(TextInput, { value: '872931', onChangeText: () => {} }, [
+        fiber(SearchBar, { value: 'shoes', onChangeText: () => {} }, [
+          fiber(TextInput, { value: 'shoes', onChangeText: () => {} }, [
             fiber(TextInput.render, {}, [
               fiber('RCTSinglelineTextInputView', {}),
             ]),
           ]),
+          fiber(
+            Pressable,
+            { onPress: () => {}, accessibilityLabel: 'Clear search' },
+            [leaf, label('Clear')]
+          ),
         ])
       );
-      const description = describeTouch(leaf);
-      expect(description.label).toBe('Pressable');
-      expect(description.text).toBeUndefined();
-      expect(description.accessibilityLabel).toBeUndefined();
+      expect(describeTouch(leaf)).toMatchObject({
+        label: 'Pressable',
+        text: 'Clear',
+        accessibilityLabel: 'Clear search',
+      });
     });
 
     it('does not treat a value prop on a wrapper as an input', () => {
@@ -809,9 +810,6 @@ describe('describeTouch', () => {
         fiber('RCTMultilineTextInputView', {}, [rawText('notes')]),
         fiber('AndroidTextInput', {}, [rawText('native')]),
         fiber('AcmeTextInput', {}, [rawText('custom')]),
-        fiber(CodeField, { defaultValue: '1234', onChangeText: () => {} }, [
-          label('1234'),
-        ]),
         fiber(PasswordField, { secureTextEntry: true }, [label('hunter2')]),
         fiber(View, { editable: false, value: 'x' }, [label('Kept')]),
       ]);
