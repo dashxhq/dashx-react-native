@@ -144,6 +144,18 @@ public final class DashXNotificationHandler: NSObject {
         let navigationAction = dashxData?.navigationAction(forActionIdentifier: response.actionIdentifier)
 
         if response.actionIdentifier != UNNotificationDismissActionIdentifier {
+            let tapURL: URL?
+            switch navigationAction {
+            case .deepLink(let url), .richLanding(let url):
+                tapURL = url
+            case .screen, .clickAction:
+                tapURL = nil
+            case nil:
+                tapURL = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? notificationUrl : nil
+            }
+            if let tapURL {
+                DashX.setCampaign(from: tapURL)
+            }
             DashXEventEmitter.instance.dispatch(
                 name: "notificationClicked",
                 body: [

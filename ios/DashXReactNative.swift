@@ -62,6 +62,47 @@ class DashXReactNative: RCTEventEmitter {
         DashX.screen(screenName, withData: data as? [String: Any])
     }
 
+    @objc(setCampaign:)
+    func setCampaign(_ campaign: NSDictionary) {
+        DashX.setCampaign(
+            source: campaign["source"] as? String,
+            medium: campaign["medium"] as? String,
+            name: campaign["name"] as? String,
+            term: campaign["term"] as? String,
+            content: campaign["content"] as? String
+        )
+    }
+
+    @objc(setCampaignFromUrl:)
+    func setCampaignFromUrl(_ url: String) {
+        if let url = Self.lenientURL(url) {
+            DashX.setCampaign(from: url)
+        }
+    }
+
+    // Before iOS 17, URL(string:) rejects unencoded spaces and non-ASCII characters.
+    private static func lenientURL(_ string: String) -> URL? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed) {
+            return url
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert("%")
+        let encoded = trimmed
+            .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            .map { part in
+                let escaped = part.replacingOccurrences(of: "%(?![0-9A-Fa-f]{2})", with: "%25", options: .regularExpression)
+                return escaped.addingPercentEncoding(withAllowedCharacters: allowed) ?? escaped
+            }
+            .joined(separator: "#")
+        return URL(string: encoded)
+    }
+
+    @objc
+    func clearCampaign() {
+        DashX.clearCampaign()
+    }
+
     @objc(fetchRecord:options:resolve:reject:)
     func fetchRecord(_ urn: String, options: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         let options = options as? NSDictionary
@@ -204,7 +245,7 @@ class DashXReactNative: RCTEventEmitter {
 
     @objc(processURL:source:forwardToLinkHandler:)
     func processURL(_ url: String, source: Any?, forwardToLinkHandler: Bool) {
-        guard let parsedURL = URL(string: url) else { return }
+        guard let parsedURL = Self.lenientURL(url) else { return }
         DashX.processURL(parsedURL, source: source as? String, forwardToLinkHandler: forwardToLinkHandler)
     }
 
@@ -214,7 +255,7 @@ class DashXReactNative: RCTEventEmitter {
         if let action = action as? NSDictionary, let type = action["type"] as? String {
             switch type {
             case "deepLink":
-                if let urlString = action["url"] as? String, let url = URL(string: urlString) {
+                if let urlString = action["url"] as? String, let url = Self.lenientURL(urlString) {
                     navigationAction = .deepLink(url: url)
                 }
             case "screen":
@@ -222,7 +263,7 @@ class DashXReactNative: RCTEventEmitter {
                     navigationAction = .screen(name: name, data: action["data"] as? [String: String])
                 }
             case "richLanding":
-                if let urlString = action["url"] as? String, let url = URL(string: urlString) {
+                if let urlString = action["url"] as? String, let url = Self.lenientURL(urlString) {
                     navigationAction = .richLanding(url: url)
                 }
             case "clickAction":

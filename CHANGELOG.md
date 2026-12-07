@@ -2,6 +2,35 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [1.7.0] - 2026-12-07
+
+### Required upgrade steps
+
+1. **Bump the dashx-ios pod tag to 1.8.0 in your `ios/Podfile`**. `pod install` refuses the upgrade otherwise, because the podspec floor is now `>= 1.8.0`, the first release with the campaign API:
+
+   ```ruby
+   pod 'DashX/SDK', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.8.0'
+   ```
+
+2. **Raise the iOS deployment target to 15.0** (was 13.0) in your `ios/Podfile` (`platform :ios, '15.0'`) and in the app target. dashx-ios dropped earlier versions in 1.7.0, and this module's podspec now declares 15.0 as well.
+
+3. **iOS: route incoming deep links yourself if you relied on `onLinkReceived` for them.** See Breaking below.
+
+### Breaking
+
+- **iOS: `onLinkReceived` no longer fires for links iOS delivers to the app.** With dashx-ios 1.8.0, `DashXSceneDelegate`'s `scene(_:openURLContexts:)` and `scene(_:continue:)`, and `handleUserActivity(userActivity:)`, record `Deep Link Opened` and set the link's campaign, but no longer pass the link on. Route universal and custom-scheme links with React Native's `Linking`, or in your scene delegate. `DashX.processURL(url)` from JavaScript still forwards to `onLinkReceived` unless `forwardToLinkHandler` is `false`. In apps that handle notifications with `DashXNotificationHandler`, those `processURL` calls are the only source of `onLinkReceived`: a notification tap fires `onNotificationClicked`. In apps that subclass `DashXAppDelegate`, its default tap handling also passes on the URL of a deep link action, and the notification's URL for a tap on the body with no action; a rich landing action opens the in-app browser and does not reach `onLinkReceived`.
+- **iOS: `DashXSceneDelegate` does not see the link that launches the app.** It records links delivered to a running app, through `scene(_:openURLContexts:)` and `scene(_:continue:)`. A link that cold-starts a scene-based app arrives in `scene(_:willConnectTo:options:)`: call `DashX.processConnectionOptions(connectionOptions)` there. Otherwise that link is neither recorded nor attributed to its campaign. `Linking.getInitialURL()` is not a substitute on its own: React Native reads it from the application's launch options, so in a scene-based app it can resolve to `null` for a link iOS delivered to the scene. Pass its result to `DashX.processURL` or `DashX.setCampaignFromUrl` only if your app already hands the scene's launch URL to React Native, and only when it is not `null`.
+- **iOS: `setIdentity(uid, null)` for the current uid keeps the held token** (dashx-ios 1.6.x cleared it). `reset()` clears it, but signs the user out as a whole. This comes from dashx-ios 1.7.0.
+
+### Added
+
+- **Campaign attribution.** `setCampaign({ source, medium, name, term, content })`, `setCampaignFromUrl(url)` and `clearCampaign()` attribute the session's events to a campaign, sent as the event context's `campaign` as the web SDK does with a landing page's utm_* parameters. The campaign lasts until the session ends (30 minutes without an event, 24 hours after it started, or `reset()`), and a new one replaces it.
+- **Deep links and notification taps set the campaign themselves.** On iOS, `processURL`, `trackNotificationNavigation` and the links `DashXSceneDelegate` records set it from the link's utm_* parameters (dashx-ios 1.8.0); `DashXNotificationHandler.handleNotificationResponse` sets it from the tapped notification's link, without recording `Push Notification Tapped` a second time for apps that call `trackNotificationNavigation` from JavaScript. On Android, both deep link processing and notification taps set it (dashx-android 1.7.0 and later). Call `setCampaignFromUrl` only for links that do not go through these, and call `DashX.processConnectionOptions` in `scene(_:willConnectTo:options:)` for the link that cold-starts a scene-based iOS app.
+
+### Changed
+
+- **Android: dashx-android 1.8.0.** The module now depends on dashx-android 1.8.0 (was 1.5.3). `configure` opens encrypted preferences and loads the stored identity off the main thread, avoiding startup ANRs from a stalled Android Keystore; `setIdentity`, `reset`, `subscribe` and `unsubscribe` no longer block the main thread on it either. A logout interrupted before its identity write completed is recovered on the next launch. `subscribe()` registers the device for the account current when it was called: a `reset()`, `unsubscribe()` or account switch made before Firebase returns the token drops that subscribe, so call `subscribe()` again for the new account. `subscribe()` right after `reset()` or `unsubscribe()` waits for their cleanup instead of being dropped, and `subscribe()` after switching accounts with `setIdentity` registers the new account.
+
 ## [1.6.0] - 2026-12-05
 
 ### Added
