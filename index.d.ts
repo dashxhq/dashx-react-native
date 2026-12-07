@@ -1,4 +1,10 @@
-import { EmitterSubscription } from 'react-native';
+import type { ComponentType, ReactNode } from 'react';
+import {
+  EmitterSubscription,
+  StyleProp,
+  ViewProps,
+  ViewStyle,
+} from 'react-native';
 
 /**
  * Error codes returned by native SDKs in promise rejections.
@@ -111,6 +117,90 @@ export interface NavigationContainerLike {
   getCurrentRoute(): NavigationRouteLike | undefined;
   isReady?(): boolean;
 }
+
+export interface DashXTouchCaptureOptions {
+  /**
+   * Drop text and accessibility labels from captured taps. A component with a
+   * truthy `dx-capture-text` prop keeps the text rendered inside it and its own
+   * accessibility label. Defaults to `false`.
+   */
+  maskAllText?: boolean;
+  /**
+   * Labels (`dx-label`, or the component's display name) to leave out of the
+   * recorded element chain.
+   */
+  ignoreLabels?: string[];
+  /**
+   * Most elements recorded in `selector`. Defaults to 20, at most 100. The
+   * touchable is always included, then the components around it; components
+   * inside it, such as the tapped `Text`, only while room remains.
+   */
+  maxElements?: number;
+}
+
+export interface DashXTouchCaptureProps extends DashXTouchCaptureOptions {
+  children?: ReactNode;
+  /** Merged over the root view's `{ flex: 1 }`. */
+  style?: StyleProp<ViewStyle>;
+}
+
+/**
+ * Data sent with each `$autocapture` tap. Every value is a string so the
+ * event is identical on iOS and Android.
+ */
+export interface TouchAutocaptureData {
+  eventType: 'touch';
+  /** `dx-label`, or the tapped component's display name. */
+  label: string;
+  text?: string;
+  testID?: string;
+  accessibilityLabel?: string;
+  role?: string;
+  nativeID?: string;
+  /** Element chain, outermost first, e.g. `Pressable[testID=book-btn] > Text`. */
+  selector: string;
+  /**
+   * The last screen name passed to `DashX.screen`, cleared when `configure`
+   * is called with a different public key, environment or base URI.
+   */
+  screen?: string;
+  /** The touch's React Native `pageX` and `pageY` when the finger lifted, rounded. */
+  x: string;
+  y: string;
+}
+
+/**
+ * Wrap the app's root to send each tap on a touchable element as
+ * `$autocapture` (see `TouchAutocaptureData`). Drags and multi-touch gestures
+ * are ignored, nothing is sent until `DashX.configure` has been called, and
+ * capture never blocks or alters touch handling.
+ *
+ * It renders a `View` with `flex: 1` around its children, so place it at the
+ * app root, outside `SafeAreaProvider` and the navigation container. On React
+ * Native Web it captures nothing.
+ *
+ * Props on any element inside it:
+ * - `dx-no-capture`: send nothing for taps inside this element. Prefer
+ *   `DashXNoCapture`, which cannot be flattened away natively.
+ * - `dx-label`: name this element in `label` and `selector`.
+ * - `dx-capture-text`: keep the text rendered inside this element, and its own
+ *   accessibility label, when `maskAllText` is set.
+ *
+ * @example
+ * <DashXTouchCapture maskAllText>
+ *   <SafeAreaProvider>
+ *     <App />
+ *   </SafeAreaProvider>
+ * </DashXTouchCapture>
+ */
+export declare const DashXTouchCapture: ComponentType<DashXTouchCaptureProps>;
+
+/**
+ * A `View` that `DashXTouchCapture` never captures taps or text inside.
+ * Renders with `collapsable={false}` so React Native cannot flatten the
+ * boundary out of the native hierarchy; every other prop is passed through.
+ */
+export declare const DashXNoCapture: ComponentType<ViewProps>;
 
 export interface DashXInstance {
   /**
