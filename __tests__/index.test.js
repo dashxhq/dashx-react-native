@@ -23,6 +23,7 @@ const mockNativeModule = {
   trackNotificationNavigation: jest.fn(),
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
+  setNotificationClickListenerReady: jest.fn(),
   addListener: jest.fn(),
   removeListeners: jest.fn(),
 };
@@ -655,6 +656,93 @@ describe('onLinkReceived', () => {
     const subscription = DashX.onLinkReceived(callback);
     expect(mockAddListener).toHaveBeenCalledWith('linkReceived', callback);
     expect(subscription).toBeDefined();
+  });
+});
+
+// --- onNotificationClicked ---
+
+describe('onNotificationClicked', () => {
+  it('throws if callback is not a function', () => {
+    expect(() => DashX.onNotificationClicked('not a function')).toThrow(
+      'callback must be a function'
+    );
+  });
+
+  it('registers the listener before signaling native ready, and signals false before removing', () => {
+    const order = [];
+    const innerRemove = jest.fn(() => order.push('innerRemove'));
+    mockAddListener.mockImplementationOnce(() => {
+      order.push('addListener');
+      return { remove: innerRemove };
+    });
+    mockNativeModule.setNotificationClickListenerReady.mockImplementation(
+      (ready) => order.push(`ready:${ready}`)
+    );
+
+    const callback = jest.fn();
+    const sub = DashX.onNotificationClicked(callback);
+
+    expect(mockAddListener).toHaveBeenCalledWith(
+      'notificationClicked',
+      callback
+    );
+    expect(order).toEqual(['addListener', 'ready:true']);
+
+    sub.remove();
+    expect(order).toEqual([
+      'addListener',
+      'ready:true',
+      'ready:false',
+      'innerRemove',
+    ]);
+    mockNativeModule.setNotificationClickListenerReady.mockReset();
+  });
+
+  it('ref-counts multiple listeners and makes remove() idempotent', () => {
+    const sub1 = DashX.onNotificationClicked(jest.fn());
+    const sub2 = DashX.onNotificationClicked(jest.fn());
+
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenCalledTimes(1);
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenCalledWith(true);
+
+    sub1.remove();
+    sub1.remove();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenCalledTimes(1);
+
+    sub2.remove();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenCalledTimes(2);
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenLastCalledWith(false);
+  });
+
+  it('signals false when the tap listener is removed even if other event listeners stay active', () => {
+    const msgSub = DashX.onPushNotificationReceived(jest.fn());
+    const linkSub = DashX.onLinkReceived(jest.fn());
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).not.toHaveBeenCalled();
+
+    const clickSub = DashX.onNotificationClicked(jest.fn());
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenCalledWith(true);
+
+    clickSub.remove();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).toHaveBeenLastCalledWith(false);
+
+    msgSub.remove();
+    linkSub.remove();
   });
 });
 

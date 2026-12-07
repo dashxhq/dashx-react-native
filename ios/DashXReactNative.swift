@@ -19,6 +19,19 @@ class DashXReactNative: RCTEventEmitter {
         return ["messageReceived", "linkReceived", "notificationClicked"]
     }
 
+    override func startObserving() {
+        DashXEventEmitter.instance.setObserving(true, for: self)
+    }
+
+    override func stopObserving() {
+        DashXEventEmitter.instance.setObserving(false, for: self)
+    }
+
+    override func invalidate() {
+        DashXEventEmitter.instance.unregisterEventEmitter(self)
+        super.invalidate()
+    }
+
     @objc(configure:)
     func configure(_ options: NSDictionary) {
         guard let publicKey = options["publicKey"] as? String, !publicKey.isEmpty else {
@@ -285,5 +298,10 @@ class DashXReactNative: RCTEventEmitter {
     @objc(getNotificationPermissionStatus:reject:)
     func getNotificationPermissionStatus(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         DashX.getNotificationPermissionStatus { status in resolve(status.rawValue) }
+    }
+
+    @objc(setNotificationClickListenerReady:)
+    func setNotificationClickListenerReady(_ ready: Bool) {
+        DashXEventEmitter.instance.setNotificationClickListenerReady(ready, for: self)
     }
 }

@@ -81,6 +81,9 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
     override fun getNotificationPermissionStatus(promise: Promise) =
         impl.getNotificationPermissionStatus(promise)
 
+    override fun setNotificationClickListenerReady(ready: Boolean) =
+        impl.setNotificationClickListenerReady(ready)
+
     override fun addListener(eventName: String) {
         // Required for RN built-in Event Emitter Calls
     }

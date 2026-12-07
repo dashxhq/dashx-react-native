@@ -1,10 +1,11 @@
 package com.dashx.rn.sdk
 
+import com.dashx.android.DashXLog
 import com.dashx.android.DashXNotificationListener
 import com.dashx.android.DashXPayload
 import com.dashx.android.NavigationAction
+import com.dashx.rn.sdk.util.WritableFactory
 import com.dashx.rn.sdk.util.convertJsonToMap
-import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
@@ -12,77 +13,165 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 
-/**
- * Bridges the dashx-android SDK's [DashXNotificationListener.onNotificationClicked]
- * hook to the JS-side `DashX.onNotificationClicked(...)` listener registered via
- * `NativeEventEmitter`. Mirrors the iOS emit shape from
- * `ios/DashXNotificationHandler.swift` → `handleNotificationResponse`:
- *
- * ```json
- * {
- *   "notification":      { ...DashX payload keys... },
- *   "action":            { "type": "deepLink" | "screen" | ..., ... } | null,
- *   "actionIdentifier":  "<string, or empty>"
- * }
- * ```
- *
- * Registered from [DashXReactNativeModuleImpl.initialize] via
- * [DashX.registerNotificationListener], and unregistered in [invalidate].
- *
- * Returns `false` from [onNotificationClicked] so the SDK proceeds with its
- * default navigation (deep-link intent, rich-landing browser, click-action
- * intent). Consumers who want to override need to do so in JS — the
- * JS-side listener has no way to suppress the native default via a return
- * value, which matches iOS behavior.
- *
- * `actionIdentifier` is `null` when the notification body was tapped, or the
- * tapped action button's identifier (matches `ActionButton.identifier`) for
- * button taps. We emit an empty string in the body-tap case so the JS event
- * always carries a String — matches the iOS event shape, where the field is
- * always present.
- */
-class DashXNotificationClickedListener(
-    private val reactContext: ReactApplicationContext
-) : DashXNotificationListener {
+internal const val MAX_PENDING_NOTIFICATION_CLICKS = 10
 
-    override fun onNotificationClicked(
+internal data class PendingNotificationClick(
+    val payload: DashXPayload,
+    val action: NavigationAction?,
+    val actionIdentifier: String?
+)
+
+internal interface NotificationClickSink {
+    fun isActive(): Boolean
+    fun emit(eventName: String, body: WritableMap): Boolean
+}
+
+internal class NotificationClickDispatcher(
+    private val maxPending: Int = MAX_PENDING_NOTIFICATION_CLICKS
+) {
+    private val lock = Any()
+    private var owner: Any? = null
+    private var sink: NotificationClickSink? = null
+    private var listenerReady = false
+    private var flushing = false
+    private val pending = ArrayDeque<PendingNotificationClick>()
+
+    fun onNotificationClicked(
         payload: DashXPayload,
         action: NavigationAction?,
         actionIdentifier: String?
     ): Boolean {
-        if (!reactContext.hasActiveReactInstance()) {
-            // RN is still booting (common on cold-start from a killed-app
-            // notification tap). The JS emit would be dropped anyway; skip.
-            return false
-        }
-
-        val body: WritableMap = Arguments.createMap().apply {
-            putMap("notification", payloadToMap(payload))
-            if (action != null) {
-                putMap("action", actionToMap(action))
-            } else {
-                putNull("action")
+        val click = PendingNotificationClick(payload, action, actionIdentifier)
+        val shouldDrain = synchronized(lock) {
+            if (pending.size >= maxPending) {
+                pending.removeFirst()
             }
-            putString("actionIdentifier", actionIdentifier ?: "")
+            pending.addLast(click)
+            startDrainLocked()
         }
 
-        reactContext
-            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-            .emit("notificationClicked", body)
+        if (shouldDrain) {
+            drain()
+        }
 
         return false
     }
 
+    fun attach(owner: Any, sink: NotificationClickSink) {
+        synchronized(lock) {
+            this.owner = owner
+            this.sink = sink
+            this.listenerReady = false
+        }
+    }
+
+    fun detach(owner: Any) {
+        synchronized(lock) {
+            if (this.owner === owner) {
+                this.owner = null
+                this.sink = null
+                this.listenerReady = false
+            }
+        }
+    }
+
+    fun setListenerReady(owner: Any, ready: Boolean) {
+        val shouldDrain = synchronized(lock) {
+            if (this.owner !== owner) return
+            this.listenerReady = ready
+            if (!ready) return
+            startDrainLocked()
+        }
+
+        if (shouldDrain) {
+            drain()
+        }
+    }
+
+    fun flushIfReady(owner: Any) {
+        val shouldDrain = synchronized(lock) {
+            if (this.owner !== owner) return
+            startDrainLocked()
+        }
+
+        if (shouldDrain) {
+            drain()
+        }
+    }
+
+    private fun startDrainLocked(): Boolean {
+        val current = sink
+        if (flushing || pending.isEmpty() || current == null || !listenerReady || !current.isActive()) {
+            return false
+        }
+        flushing = true
+        return true
+    }
+
+    private fun drain() {
+        while (true) {
+            val target: NotificationClickSink
+            val click: PendingNotificationClick
+            synchronized(lock) {
+                val current = sink
+                if (current == null || !listenerReady || !current.isActive() || pending.isEmpty()) {
+                    flushing = false
+                    return
+                }
+                target = current
+                click = pending.removeFirst()
+            }
+
+            if (!emitClick(target, click)) {
+                val retryOnReplacement = synchronized(lock) {
+                    if (pending.size < maxPending) {
+                        pending.addFirst(click)
+                    }
+                    val current = sink
+                    if (current != null && current !== target && listenerReady && current.isActive()) {
+                        true
+                    } else {
+                        flushing = false
+                        false
+                    }
+                }
+                if (!retryOnReplacement) {
+                    return
+                }
+            }
+        }
+    }
+
+    private fun emitClick(target: NotificationClickSink, click: PendingNotificationClick): Boolean {
+        return try {
+            target.emit(EVENT_NAME, buildEventBody(click))
+        } catch (t: Throwable) {
+            runCatching {
+                DashXLog.e(TAG, "Failed to emit $EVENT_NAME: ${t.message}")
+            }
+            false
+        }
+    }
+
+    internal fun buildEventBody(click: PendingNotificationClick): WritableMap {
+        return WritableFactory.createMap().apply {
+            putMap("notification", payloadToMap(click.payload))
+            if (click.action != null) {
+                putMap("action", actionToMap(click.action))
+            } else {
+                putNull("action")
+            }
+            putString("actionIdentifier", click.actionIdentifier ?: "")
+        }
+    }
+
     private fun payloadToMap(payload: DashXPayload): WritableMap {
-        // DashXPayload is `@Serializable` — go straight to a JsonObject tree
-        // and hand it to the shared `convertJsonToMap` helper for a
-        // RN-bridge-safe `WritableMap`. No Gson / no string round-trip.
         val jsonObject = Json.encodeToJsonElement(DashXPayload.serializer(), payload).jsonObject
-        return convertJsonToMap(jsonObject) ?: Arguments.createMap()
+        return convertJsonToMap(jsonObject) ?: WritableFactory.createMap()
     }
 
     private fun actionToMap(action: NavigationAction): WritableMap {
-        val map = Arguments.createMap()
+        val map = WritableFactory.createMap()
         when (action) {
             is NavigationAction.DeepLink -> {
                 map.putString("type", "deepLink")
@@ -92,7 +181,7 @@ class DashXNotificationClickedListener(
                 map.putString("type", "screen")
                 map.putString("name", action.name)
                 action.data?.let { data ->
-                    val dataMap = Arguments.createMap()
+                    val dataMap = WritableFactory.createMap()
                     for ((key, value) in data) {
                         dataMap.putString(key, value)
                     }
@@ -109,5 +198,58 @@ class DashXNotificationClickedListener(
             }
         }
         return map
+    }
+
+    companion object {
+        const val EVENT_NAME = "notificationClicked"
+        private const val TAG = "DashXNotificationClickedListener"
+    }
+}
+
+/**
+ * Bridges dashx-android's [DashXNotificationListener.onNotificationClicked]
+ * hook to JS `DashX.onNotificationClicked(...)`. Registered at process startup
+ * by [DashXNotificationClickInitProvider] (and idempotently in
+ * [DashXReactNativeModuleImpl.initialize]) so taps that arrive before JS
+ * registers a listener are buffered in memory and flushed once JS is ready.
+ *
+ * Returns `false` so the native SDK's default handling still runs.
+ */
+object DashXNotificationClickedListener : DashXNotificationListener {
+    private val dispatcher = NotificationClickDispatcher()
+
+    override fun onNotificationClicked(
+        payload: DashXPayload,
+        action: NavigationAction?,
+        actionIdentifier: String?
+    ): Boolean = dispatcher.onNotificationClicked(payload, action, actionIdentifier)
+
+    fun attach(reactContext: ReactApplicationContext) {
+        dispatcher.attach(
+            owner = reactContext,
+            sink = object : NotificationClickSink {
+                override fun isActive(): Boolean = reactContext.hasActiveReactInstance()
+
+                override fun emit(eventName: String, body: WritableMap): Boolean {
+                    if (!reactContext.hasActiveReactInstance()) return false
+                    reactContext
+                        .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                        .emit(eventName, body)
+                    return true
+                }
+            }
+        )
+    }
+
+    fun detach(reactContext: ReactApplicationContext) {
+        dispatcher.detach(reactContext)
+    }
+
+    fun setListenerReady(reactContext: ReactApplicationContext, ready: Boolean) {
+        dispatcher.setListenerReady(reactContext, ready)
+    }
+
+    fun flushIfReady(reactContext: ReactApplicationContext) {
+        dispatcher.flushIfReady(reactContext)
     }
 }

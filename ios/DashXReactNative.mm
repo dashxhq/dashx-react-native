@@ -65,6 +65,8 @@ RCT_EXTERN_METHOD(requestNotificationPermission:(BOOL)fallbackToSettings resolve
 
 RCT_EXTERN_METHOD(getNotificationPermissionStatus:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
+RCT_EXTERN_METHOD(setNotificationClickListenerReady:(BOOL)ready);
+
 @end
 
 #ifdef RCT_NEW_ARCH_ENABLED

@@ -37,6 +37,7 @@ let _destination = null;
 let _currentScreen = null;
 
 let _eventEmitter = null;
+let _notificationClickListenerCount = 0;
 function getEventEmitter() {
   if (!_eventEmitter) {
     _eventEmitter = new NativeEventEmitter(getNativeDashX());
@@ -338,7 +339,36 @@ const DashX = {
         'DashX.onNotificationClicked: callback must be a function'
       );
     }
-    return getEventEmitter().addListener('notificationClicked', callback);
+    const subscription = getEventEmitter().addListener(
+      'notificationClicked',
+      callback
+    );
+    _notificationClickListenerCount += 1;
+    if (_notificationClickListenerCount === 1) {
+      const native = getNativeDashX();
+      if (typeof native.setNotificationClickListenerReady === 'function') {
+        native.setNotificationClickListenerReady(true);
+      }
+    }
+
+    let removed = false;
+    return {
+      remove() {
+        if (removed) return;
+        removed = true;
+        _notificationClickListenerCount = Math.max(
+          0,
+          _notificationClickListenerCount - 1
+        );
+        if (_notificationClickListenerCount === 0) {
+          const native = getNativeDashX();
+          if (typeof native.setNotificationClickListenerReady === 'function') {
+            native.setNotificationClickListenerReady(false);
+          }
+        }
+        subscription.remove();
+      },
+    };
   },
 };
 

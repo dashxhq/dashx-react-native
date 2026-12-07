@@ -2,6 +2,12 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **`DashX.onNotificationClicked` now delivers taps that occur before JavaScript attaches a listener, including cold-start launches from a killed state.** On iOS, `DashXEventEmitter` buffers up to 10 `notificationClicked` events until `DashX.onNotificationClicked` is active and flushes them in FIFO order when it attaches, and clears the weak emitter reference on invalidation across reloads. On Android, `DashXNotificationClickInitProvider` registers the bridge's notification listener at process startup and buffers up to 10 taps in memory until the React instance is active and `DashX.onNotificationClicked` is attached (while the process remains alive). Removing the last `onNotificationClicked` listener re-enables buffering even when other event listeners remain subscribed, warm taps delivered directly to an active listener are not replayed, and replay is best-effort across mid-flight listener removal or bridge reload.
+
 ## [1.7.0] - 2026-12-07
 
 ### Required upgrade steps
