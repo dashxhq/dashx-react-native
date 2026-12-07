@@ -41,7 +41,9 @@ const output = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scr
   encoding: 'utf8',
   stdio: ['ignore', 'pipe', 'inherit'],
 })
-const [{ files }] = JSON.parse(output)
+// npm 12 keys the result by package name; earlier versions return an array.
+const packed = JSON.parse(output)
+const [{ files }] = Array.isArray(packed) ? packed : Object.values(packed)
 const paths = files.map((file) => file.path)
 
 const unexpected = paths.filter(
