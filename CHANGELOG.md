@@ -28,7 +28,7 @@ All notable changes to `@dashx/react-native` are documented in this file. Format
 
 ### Changed
 
-- **Android: dashx-android 1.7.0.** The module now depends on dashx-android 1.7.0 (was 1.5.3).
+- **Android: dashx-android 1.8.0.** The module now depends on dashx-android 1.8.0 (was 1.5.3). `configure` opens encrypted preferences and loads the stored identity off the main thread, avoiding startup ANRs from a stalled Android Keystore; `setIdentity`, `reset`, `subscribe` and `unsubscribe` no longer block the main thread on it either. A logout interrupted before its identity write completed is recovered on the next launch. `subscribe()` registers the device for the account current when it was called: a `reset()`, `unsubscribe()` or account switch made before Firebase returns the token drops that subscribe, so call `subscribe()` again for the new account. `subscribe()` right after `reset()` or `unsubscribe()` waits for their cleanup instead of being dropped, and `subscribe()` after switching accounts with `setIdentity` registers the new account.
 
 ## [1.6.0] - 2026-12-05
 
