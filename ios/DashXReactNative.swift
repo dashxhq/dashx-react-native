@@ -245,7 +245,7 @@ class DashXReactNative: RCTEventEmitter {
 
     @objc(processURL:source:forwardToLinkHandler:)
     func processURL(_ url: String, source: Any?, forwardToLinkHandler: Bool) {
-        guard let parsedURL = URL(string: url) else { return }
+        guard let parsedURL = Self.lenientURL(url) else { return }
         DashX.processURL(parsedURL, source: source as? String, forwardToLinkHandler: forwardToLinkHandler)
     }
 
@@ -255,7 +255,7 @@ class DashXReactNative: RCTEventEmitter {
         if let action = action as? NSDictionary, let type = action["type"] as? String {
             switch type {
             case "deepLink":
-                if let urlString = action["url"] as? String, let url = URL(string: urlString) {
+                if let urlString = action["url"] as? String, let url = Self.lenientURL(urlString) {
                     navigationAction = .deepLink(url: url)
                 }
             case "screen":
@@ -263,7 +263,7 @@ class DashXReactNative: RCTEventEmitter {
                     navigationAction = .screen(name: name, data: action["data"] as? [String: String])
                 }
             case "richLanding":
-                if let urlString = action["url"] as? String, let url = URL(string: urlString) {
+                if let urlString = action["url"] as? String, let url = Self.lenientURL(urlString) {
                     navigationAction = .richLanding(url: url)
                 }
             case "clickAction":

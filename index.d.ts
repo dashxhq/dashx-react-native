@@ -216,9 +216,15 @@ export interface DashXInstance {
 
   /**
    * Set user identity using a UID and authentication token. Both are
-   * nullable. A `null` uid clears the identity. On iOS a `null` token for the
-   * current uid keeps the held token; `reset()` clears it. Empty strings are
-   * forwarded as-is (no coercion to `null`).
+   * nullable; empty strings are forwarded as-is (no coercion to `null`).
+   *
+   * - `(uid, token)`: sets both UID and token.
+   * - `(currentUid, null)`: keeps the held token on both iOS and Android;
+   *   use `reset()` (or `setIdentity(null, null)`) to clear it.
+   * - `(null, token)`: clears the UID while retaining the supplied token
+   *   (token-only identity).
+   * - `(null)` / `(null, null)`: clears both UID and token without resetting
+   *   the rest of SDK state (anonymous UID, push subscription, campaign).
    */
   setIdentity(uid: string | null, token?: string | null): void;
 
@@ -429,10 +435,15 @@ export interface DashXInstance {
   getNotificationPermissionStatus(): Promise<NotificationPermissionStatus>;
 
   /**
-   * Register a listener for links the SDK passes on: on iOS, links from
-   * notification taps and `processURL` calls that forward. Links iOS delivers
-   * to the app (universal links, custom schemes) are not passed here; route
-   * them with `Linking`.
+   * Register a listener for links the SDK passes on (iOS only). In apps that
+   * handle notifications with `DashXNotificationHandler`, that is only
+   * `processURL` calls whose `forwardToLinkHandler` is not `false`: a
+   * notification tap fires `onNotificationClicked`, not this listener. In
+   * apps that subclass `DashXAppDelegate`, its default tap handling also
+   * passes on the URL of a deep link action, and the notification's URL for a
+   * tap on the body with no action. A rich landing action opens the in-app
+   * browser and is not passed here. Links iOS delivers to the app (universal
+   * links, custom schemes) are not passed here; route them with `Linking`.
    * Returns a subscription that can be removed via `.remove()`.
    */
   onLinkReceived(callback: (url: string) => void): EmitterSubscription;
