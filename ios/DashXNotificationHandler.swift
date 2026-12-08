@@ -53,19 +53,21 @@ public final class DashXNotificationHandler: NSObject {
             return
         }
 
+        // iOS may suspend the app once it has the fetch result, so that result
+        // waits for the delivered request.
+        let reportResult = trackDelivered(userInfo, before: completionHandler)
+
         // A `dashx` block with no title, body or image has nothing to show.
         guard dashxData.hasDisplayableContent else {
-            completionHandler(.noData)
+            reportResult(.noData)
             return
         }
-
-        DashX.trackMessage(message: userInfo, event: .delivered)
 
         let content = UNMutableNotificationContent()
         content.sound = UNNotificationSound.default
         content.title = dashxData.title
         content.body = dashxData.body
-        content.userInfo = userInfo
+        content.userInfo = userInfo.merging([DashXNotificationKeys.deliveryTracked: true]) { _, marked in marked }
         content.categoryIdentifier = Constants.DASHX_NOTIFICATION_CATEGORY_IDENTIFIER
 
         var actions: [UNNotificationAction] = []
@@ -93,37 +95,112 @@ public final class DashXNotificationHandler: NSObject {
         // actually been added. iOS suspends the process the moment we call
         // `completionHandler`, so firing it before the async download + add
         // chain finishes was dropping notifications mid-flight. The 25s budget
-        // sits comfortably under iOS's ~30s background-push limit. Nothing has
-        // been shown by then, so it reports `.failed`; `.newData` is kept for a
+        // sits comfortably under iOS's ~30s background-push limit. Scheduling
+        // was not confirmed by then, so it reports `.failed`, cancels the image
+        // download and submits nothing further; a request already handed to
+        // the notification center may still be shown. `.newData` is kept for a
         // notification that was scheduled.
-        let fire = makeOnceFire(completionHandler)
+        let delivery = NotificationDelivery(reportResult)
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(25)) {
-            fire(.failed)
+            delivery.complete(.failed)
         }
 
         if let imageURL = dashxData.imageURL {
-            createNotificationWithImage(id: dashxData.id, imageURL: imageURL, content: content, completion: fire)
+            createNotificationWithImage(id: dashxData.id, imageURL: imageURL, content: content, delivery: delivery)
         } else {
-            createNotification(id: dashxData.id, content: content, completion: fire)
+            _ = createNotification(id: dashxData.id, content: content, delivery: delivery)
         }
     }
 
-    /// Wraps `completionHandler` so it can be invoked safely from any of the
-    /// (download done) / (add done) / (timeout) callbacks — second invocation
-    /// is a no-op.
-    private static func makeOnceFire(
-        _ completionHandler: @escaping (UIBackgroundFetchResult) -> Void
-    ) -> (UIBackgroundFetchResult) -> Void {
-        let lock = NSLock()
-        var fired = false
-        return { result in
+    /// Reports one fetch result for a push, from whichever of the download,
+    /// scheduling and timeout callbacks comes first, and stops the work that
+    /// is still pending at that point.
+    private final class NotificationDelivery {
+        private let lock = NSLock()
+        private let completionHandler: (UIBackgroundFetchResult) -> Void
+        private var finished = false
+        private var downloadTask: URLSessionDownloadTask?
+
+        init(_ completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+            self.completionHandler = completionHandler
+        }
+
+        func start(_ task: URLSessionDownloadTask) {
+            lock.lock()
+            let alreadyFinished = finished
+            if !alreadyFinished {
+                downloadTask = task
+            }
+            lock.unlock()
+
+            if alreadyFinished {
+                task.cancel()
+            } else {
+                task.resume()
+            }
+        }
+
+        /// Runs `submit` unless a result was already reported, and returns whether it ran.
+        func submitIfPending(_ submit: () -> Void) -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            guard !fired else { return }
-            fired = true
+            guard !finished else { return false }
+            submit()
+            return true
+        }
+
+        func complete(_ result: UIBackgroundFetchResult) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let task = downloadTask
+            downloadTask = nil
+            lock.unlock()
+
+            task?.cancel()
             completionHandler(result)
         }
     }
+
+    /// How long a fetch result waits for the delivered request. Covers a
+    /// request that is only queued until `DashX.configure`.
+    private static let deliveredTrackingTimeout: DispatchTimeInterval = .seconds(3)
+
+    /// Tracks `userInfo` as delivered and returns a completion handler that
+    /// reports its fetch result once that request has finished or
+    /// `deliveredTrackingTimeout` has passed.
+    private static func trackDelivered(
+        _ userInfo: [AnyHashable: Any],
+        before completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) -> (UIBackgroundFetchResult) -> Void {
+        let tracking = DispatchGroup()
+        tracking.enter()
+
+        // Both callers run on the main queue.
+        var finished = false
+        let finish = {
+            guard !finished else { return }
+            finished = true
+            tracking.leave()
+        }
+
+        DashX.trackMessage(message: userInfo, event: .delivered) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + deliveredTrackingTimeout, execute: finish)
+
+        return { result in
+            tracking.notify(queue: .main) { completionHandler(result) }
+        }
+    }
+
+    private static let imageDownloadSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        // Leaves time to schedule the notification without its image before the 25s budget ends.
+        configuration.timeoutIntervalForResource = 20
+        return URLSession(configuration: configuration)
+    }()
 
     @objc
     @discardableResult
@@ -217,7 +294,11 @@ public final class DashXNotificationHandler: NSObject {
 
         Messaging.messaging().appDidReceiveMessage(userInfo)
 
-        DashX.trackMessage(message: userInfo, event: .delivered)
+        // Already tracked: when its silent push arrived, for a notification this
+        // handler scheduled, or by the Notification Service Extension.
+        if (userInfo[DashXNotificationKeys.deliveryTracked] as? Bool) != true {
+            DashX.trackMessage(message: userInfo, event: .delivered)
+        }
 
         DashXEventEmitter.instance.dispatch(
             name: "messageReceived",
@@ -232,16 +313,18 @@ public final class DashXNotificationHandler: NSObject {
     private static func createNotification(
         id: String,
         content: UNMutableNotificationContent,
-        completion: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
+        delivery: NotificationDelivery
+    ) -> Bool {
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request) { error in
-            if let error = error {
-                DashXLog.d(tag: #function, "Failed to schedule notification: \(error.localizedDescription)")
-                completion(.failed)
-                return
+        return delivery.submitIfPending {
+            UNUserNotificationCenter.current().add(request) { error in
+                if let error = error {
+                    DashXLog.d(tag: #function, "Failed to schedule notification: \(error.localizedDescription)")
+                    delivery.complete(.failed)
+                    return
+                }
+                delivery.complete(.newData)
             }
-            completion(.newData)
         }
     }
 
@@ -249,32 +332,43 @@ public final class DashXNotificationHandler: NSObject {
         id: String,
         imageURL: URL,
         content: UNMutableNotificationContent,
-        completion: @escaping (UIBackgroundFetchResult) -> Void
+        delivery: NotificationDelivery
     ) {
-        let task = URLSession.shared.downloadTask(with: imageURL) { location, response, error in
+        let task = imageDownloadSession.downloadTask(with: imageURL) { location, response, error in
             // A 4xx or 5xx answer still downloads a file: its error page.
             let statusOK = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? true
+            var attachedFile: URL?
             if let location = location, error == nil, statusOK {
                 let tmpFile = FileManager.default.temporaryDirectory
                     .appendingPathComponent(UUID().uuidString + ".png")
+                var moved = false
                 do {
                     try FileManager.default.moveItem(at: location, to: tmpFile)
+                    moved = true
                     content.attachments = [
                         try UNNotificationAttachment(identifier: "\(id)-attachment", url: tmpFile, options: nil)
                     ]
+                    attachedFile = tmpFile
                 } catch {
+                    if moved {
+                        try? FileManager.default.removeItem(at: tmpFile)
+                    }
                     DashXLog.d(tag: #function, "Failed to attach notification image: \(error.localizedDescription)")
                 }
             }
 
             // An image-only push whose image could not be attached has nothing left to show.
             if content.attachments.isEmpty, content.title.isEmpty, content.body.isEmpty {
-                completion(.failed)
+                delivery.complete(.failed)
                 return
             }
-            createNotification(id: id, content: content, completion: completion)
+            let submitted = createNotification(id: id, content: content, delivery: delivery)
+            // The notification center takes the file over only with a submitted request.
+            if !submitted, let attachedFile = attachedFile {
+                try? FileManager.default.removeItem(at: attachedFile)
+            }
         }
-        task.resume()
+        delivery.start(task)
     }
 
     /// Serializes a ``NavigationAction`` into the JS-bridge shape mirrored by

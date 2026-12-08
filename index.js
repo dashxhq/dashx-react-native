@@ -355,6 +355,12 @@ const DashX = {
       );
     }
     const emitter = getEventEmitter();
+    // Native treats a listener added before any explicit signal as ready, for
+    // older bundles. Signalling first keeps it buffering until the callback
+    // below is registered.
+    if (notificationClickListenerCount(emitter) === 0) {
+      signalNotificationClickListenerReady(false);
+    }
     const subscription = emitter.addListener('notificationClicked', callback);
     _notificationClickListenerCount += 1;
     try {

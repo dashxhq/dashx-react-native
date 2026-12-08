@@ -429,15 +429,22 @@ class NotificationClickDispatcherTest {
         dispatcher.onListenerAdded(owner, "notificationClicked")
         assertTrue("adding the listener must not flush synchronously", sink.emitted.isEmpty())
 
+        dispatcher.onNotificationClicked(DashXPayload(id = "before-callback"), null, null)
+        dispatcher.flushIfReady(owner)
+        assertTrue(
+            "the listener is not ready until the deferred activation runs",
+            sink.emitted.isEmpty()
+        )
+
         deferred.removeAt(0).invoke()
-        assertEquals(listOf("before-listener"), emittedIds(sink))
+        assertEquals(listOf("before-listener", "before-callback"), emittedIds(sink))
 
         dispatcher.onNotificationClicked(DashXPayload(id = "warm"), null, null)
-        assertEquals(listOf("before-listener", "warm"), emittedIds(sink))
+        assertEquals(listOf("before-listener", "before-callback", "warm"), emittedIds(sink))
 
         dispatcher.onListenersRemoved(owner, 2)
         dispatcher.onNotificationClicked(DashXPayload(id = "after-removal"), null, null)
-        assertEquals(listOf("before-listener", "warm"), emittedIds(sink))
+        assertEquals(listOf("before-listener", "before-callback", "warm"), emittedIds(sink))
     }
 
     @Test
@@ -514,5 +521,75 @@ class NotificationClickDispatcherTest {
         dispatcher.setListenerReady(second, true)
 
         assertEquals(listOf("cold-1", "cold-2"), emittedIds(secondSink))
+    }
+
+    @Test
+    fun listenerRemovedBeforeTheDeferredActivationStaysNotReady() {
+        val deferred = mutableListOf<() -> Unit>()
+        val dispatcher = NotificationClickDispatcher(defer = { deferred.add(it) })
+        val owner = Any()
+        val sink = FakeSink(active = true)
+        dispatcher.attach(owner, sink)
+
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        dispatcher.onListenersRemoved(owner, 1)
+        dispatcher.onListenerAdded(owner, "messageReceived")
+        deferred.removeAt(0).invoke()
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-1"), null, null)
+        assertTrue(sink.emitted.isEmpty())
+    }
+
+    @Test
+    fun removingTheLastListenerBuffersAgainWithoutTheNotReadySignal() {
+        val dispatcher = NotificationClickDispatcher()
+        val owner = Any()
+        val sink = FakeSink(active = true)
+        dispatcher.attach(owner, sink)
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        dispatcher.setListenerReady(owner, true)
+
+        dispatcher.onListenersRemoved(owner, 0)
+        dispatcher.onNotificationClicked(DashXPayload(id = "warm"), null, null)
+        assertEquals(listOf("warm"), emittedIds(sink))
+
+        dispatcher.onListenersRemoved(owner, 1)
+        dispatcher.onNotificationClicked(DashXPayload(id = "buffered"), null, null)
+        assertEquals(listOf("warm"), emittedIds(sink))
+
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        assertEquals(
+            "readiness stays explicit, so the listener alone does not flush",
+            listOf("warm"),
+            emittedIds(sink)
+        )
+
+        dispatcher.setListenerReady(owner, true)
+        assertEquals(listOf("warm", "buffered"), emittedIds(sink))
+    }
+
+    @Test
+    fun warmTapThatEveryContextFailedIsRetainedForOneContext() {
+        val dispatcher = NotificationClickDispatcher()
+        val failing = Any()
+        dispatcher.attach(failing, FakeSink(active = true) { _, _ -> false })
+        dispatcher.setListenerReady(failing, true)
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "warm"), null, null)
+        dispatcher.detach(failing)
+
+        val first = Any()
+        val firstSink = FakeSink(active = false)
+        val second = Any()
+        val secondSink = FakeSink(active = false)
+        dispatcher.attach(first, firstSink)
+        dispatcher.attach(second, secondSink)
+        dispatcher.setListenerReady(first, true)
+        dispatcher.setListenerReady(second, true)
+
+        firstSink.active = true
+        secondSink.active = true
+        dispatcher.flushIfReady(first)
+        assertEquals(listOf("warm"), emittedIds(firstSink) + emittedIds(secondSink))
     }
 }

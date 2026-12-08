@@ -686,7 +686,7 @@ describe('onNotificationClicked', () => {
     );
   });
 
-  it('registers the listener before signaling native ready, and signals false before removing', () => {
+  it('signals not ready, registers the listener, signals ready, and signals false before removing', () => {
     const order = [];
     const innerRemove = jest.fn(() => order.push('innerRemove'));
     mockAddListener.mockImplementationOnce(() => {
@@ -704,10 +704,11 @@ describe('onNotificationClicked', () => {
       'notificationClicked',
       callback
     );
-    expect(order).toEqual(['addListener', 'ready:true']);
+    expect(order).toEqual(['ready:false', 'addListener', 'ready:true']);
 
     sub.remove();
     expect(order).toEqual([
+      'ready:false',
       'addListener',
       'ready:true',
       'ready:false',
@@ -718,6 +719,26 @@ describe('onNotificationClicked', () => {
   it('rolls back the listener and count when signaling ready throws', () => {
     const innerRemove = jest.fn();
     mockAddListener.mockImplementationOnce(() => ({ remove: innerRemove }));
+    mockNativeModule.setNotificationClickListenerReady.mockImplementation(
+      (ready) => {
+        if (ready) throw new Error('native failure');
+      }
+    );
+
+    expect(() => DashX.onNotificationClicked(jest.fn())).toThrow(
+      'native failure'
+    );
+    expect(innerRemove).toHaveBeenCalledTimes(1);
+
+    mockNativeModule.setNotificationClickListenerReady = jest.fn();
+    listen();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady.mock.calls
+    ).toEqual([[false], [true]]);
+  });
+
+  it('does not register the listener when the first not-ready signal throws', () => {
+    mockAddListener.mockClear();
     mockNativeModule.setNotificationClickListenerReady.mockImplementationOnce(
       () => {
         throw new Error('native failure');
@@ -727,15 +748,7 @@ describe('onNotificationClicked', () => {
     expect(() => DashX.onNotificationClicked(jest.fn())).toThrow(
       'native failure'
     );
-    expect(innerRemove).toHaveBeenCalledTimes(1);
-
-    listen();
-    expect(
-      mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenCalledTimes(2);
-    expect(
-      mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenLastCalledWith(true);
+    expect(mockAddListener).not.toHaveBeenCalled();
   });
 
   it('removes the JS listener even when signaling not ready throws', () => {
@@ -768,18 +781,18 @@ describe('onNotificationClicked', () => {
 
     expect(
       mockNativeModule.setNotificationClickListenerReady.mock.calls
-    ).toEqual([[true], [true]]);
+    ).toEqual([[false], [true], [true]]);
 
     sub1.remove();
     sub1.remove();
     expect(
       mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenCalledTimes(2);
+    ).toHaveBeenCalledTimes(3);
 
     sub2.remove();
     expect(
       mockNativeModule.setNotificationClickListenerReady.mock.calls
-    ).toEqual([[true], [true], [false]]);
+    ).toEqual([[false], [true], [true], [false]]);
   });
 
   it('keeps native ready while another copy of the module still listens', () => {
@@ -791,8 +804,13 @@ describe('onNotificationClicked', () => {
       mockNativeModule.setNotificationClickListenerReady
     ).not.toHaveBeenCalledWith(false);
 
-    mockListenerCount = jest.fn(() => 1);
+    mockListenerCount = jest.fn(() => 0);
     const sub2 = listen();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady.mock.calls
+    ).toEqual([[true], [false], [true]]);
+
+    mockListenerCount = jest.fn(() => 1);
     sub2.remove();
     expect(
       mockNativeModule.setNotificationClickListenerReady

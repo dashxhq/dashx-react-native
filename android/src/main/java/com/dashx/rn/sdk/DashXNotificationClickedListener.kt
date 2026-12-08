@@ -41,6 +41,9 @@ internal class NotificationClickDispatcher(
         // its listener, so that counts as ready until the first explicit signal.
         var legacyReady = false
         var listenerCount = 0
+        // Bumped when the last listener goes, so an activation deferred before
+        // that cannot apply to listeners added after it.
+        var listenerGeneration = 0
 
         val ready: Boolean get() = if (explicitReadinessUsed) explicitReady else legacyReady
         val canReceive: Boolean get() = ready && sink.isActive()
@@ -105,24 +108,42 @@ internal class NotificationClickDispatcher(
     }
 
     fun onListenerAdded(owner: Any, eventName: String) {
+        val registration: Registration
+        val generation: Int
         synchronized(lock) {
-            val registration = registrations[owner] ?: return
+            registration = registrations[owner] ?: return
             registration.listenerCount += 1
             if (eventName != EVENT_NAME || registration.explicitReadinessUsed) return
-            registration.legacyReady = true
+            generation = registration.listenerGeneration
         }
         // Native hears of the listener before JS has registered its callback, and a
-        // current bundle follows up with the explicit signal, so buffered taps are
-        // flushed later.
-        defer { flushIfReady(owner) }
+        // current bundle sends the explicit signal instead, so the listener counts
+        // as ready only later.
+        defer { activateLegacyListener(owner, registration, generation) }
+    }
+
+    private fun activateLegacyListener(owner: Any, registration: Registration, generation: Int) {
+        val shouldDrain = synchronized(lock) {
+            if (registrations[owner] !== registration) return
+            if (registration.explicitReadinessUsed || registration.listenerGeneration != generation) return
+            registration.legacyReady = true
+            startDrainLocked()
+        }
+
+        if (shouldDrain) {
+            drain()
+        }
     }
 
     fun onListenersRemoved(owner: Any, count: Int) {
+        if (count <= 0) return
         synchronized(lock) {
             val registration = registrations[owner] ?: return
             registration.listenerCount = (registration.listenerCount - count).coerceAtLeast(0)
             if (registration.listenerCount == 0) {
                 registration.legacyReady = false
+                registration.explicitReady = false
+                registration.listenerGeneration += 1
             }
         }
     }
@@ -186,7 +207,7 @@ internal class NotificationClickDispatcher(
             failed.addAll(targets)
             synchronized(lock) {
                 if (pending.size < maxPending) {
-                    pending.addFirst(click)
+                    pending.addFirst(click.copy(buffered = true))
                 }
             }
         }

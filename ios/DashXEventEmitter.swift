@@ -14,6 +14,9 @@ class DashXEventEmitter {
     // listener, so that counts as ready until the first explicit signal.
     private var explicitReadinessUsed = false
     private var legacyListenerReady = false
+    // Bumped when observing stops, so an activation deferred before that
+    // cannot apply to listeners added after it.
+    private var observingGeneration = 0
     private var flushingNotificationClicks = false
     private var pendingNotificationClicks: [Any?] = []
 
@@ -26,6 +29,7 @@ class DashXEventEmitter {
         self.notificationClickListenerReady = false
         self.explicitReadinessUsed = false
         self.legacyListenerReady = false
+        self.observingGeneration += 1
         lock.unlock()
     }
 
@@ -50,6 +54,7 @@ class DashXEventEmitter {
             if !observing {
                 self.notificationClickListenerReady = false
                 self.legacyListenerReady = false
+                self.observingGeneration += 1
             } else if canDrainNotificationClicksLocked() {
                 self.flushingNotificationClicks = true
                 shouldDrain = true
@@ -83,26 +88,34 @@ class DashXEventEmitter {
     }
 
     func notificationClickListenerAdded(for emitter: DashXReactNative) {
+        // Native hears of the listener before JS has registered its callback, and a current
+        // bundle sends the explicit signal instead, so the listener counts as ready only later.
         lock.lock()
         let isLegacy = self.eventEmitter === emitter && !self.explicitReadinessUsed
-        if isLegacy {
-            self.legacyListenerReady = true
-        }
+        let generation = self.observingGeneration
         lock.unlock()
 
         guard isLegacy else { return }
-        // Native hears of the listener before JS has registered its callback, and a current
-        // bundle follows up with the explicit signal, so buffered taps are flushed later.
-        DispatchQueue.main.async { [weak self] in
-            self?.flushNotificationClicksIfPossible()
+
+        DispatchQueue.main.async { [weak self, weak emitter] in
+            guard let self = self, let emitter = emitter else { return }
+            self.activateLegacyNotificationClickListener(for: emitter, generation: generation)
         }
     }
 
-    private func flushNotificationClicksIfPossible() {
+    private func activateLegacyNotificationClickListener(for emitter: DashXReactNative, generation: Int) {
+        var shouldDrain = false
+
         lock.lock()
-        let shouldDrain = canDrainNotificationClicksLocked()
-        if shouldDrain {
-            self.flushingNotificationClicks = true
+        if self.eventEmitter === emitter,
+           self.hasObservers,
+           self.observingGeneration == generation,
+           !self.explicitReadinessUsed {
+            self.legacyListenerReady = true
+            if canDrainNotificationClicksLocked() {
+                self.flushingNotificationClicks = true
+                shouldDrain = true
+            }
         }
         lock.unlock()
 
