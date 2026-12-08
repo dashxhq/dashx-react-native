@@ -84,11 +84,7 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
     override fun setNotificationClickListenerReady(ready: Boolean) =
         impl.setNotificationClickListenerReady(ready)
 
-    override fun addListener(eventName: String) {
-        // Required for RN built-in Event Emitter Calls
-    }
+    override fun addListener(eventName: String) = impl.addListener(eventName)
 
-    override fun removeListeners(count: Double) {
-        // Required for RN built-in Event Emitter Calls
-    }
+    override fun removeListeners(count: Double) = impl.removeListeners(count)
 }

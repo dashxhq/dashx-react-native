@@ -10,6 +10,10 @@ class DashXEventEmitter {
     private weak var eventEmitter: DashXReactNative?
     private var hasObservers = false
     private var notificationClickListenerReady = false
+    // A JS bundle older than `setNotificationClickListenerReady` only adds its
+    // listener, so that counts as ready until the first explicit signal.
+    private var explicitReadinessUsed = false
+    private var legacyListenerReady = false
     private var flushingNotificationClicks = false
     private var pendingNotificationClicks: [Any?] = []
 
@@ -20,6 +24,8 @@ class DashXEventEmitter {
         self.eventEmitter = eventEmitter
         self.hasObservers = false
         self.notificationClickListenerReady = false
+        self.explicitReadinessUsed = false
+        self.legacyListenerReady = false
         lock.unlock()
     }
 
@@ -29,6 +35,8 @@ class DashXEventEmitter {
             self.eventEmitter = nil
             self.hasObservers = false
             self.notificationClickListenerReady = false
+            self.explicitReadinessUsed = false
+            self.legacyListenerReady = false
         }
         lock.unlock()
     }
@@ -41,6 +49,7 @@ class DashXEventEmitter {
             self.hasObservers = observing
             if !observing {
                 self.notificationClickListenerReady = false
+                self.legacyListenerReady = false
             } else if canDrainNotificationClicksLocked() {
                 self.flushingNotificationClicks = true
                 shouldDrain = true
@@ -58,6 +67,8 @@ class DashXEventEmitter {
 
         lock.lock()
         if self.eventEmitter === emitter {
+            self.explicitReadinessUsed = true
+            self.legacyListenerReady = false
             self.notificationClickListenerReady = ready
             if canDrainNotificationClicksLocked() {
                 self.flushingNotificationClicks = true
@@ -69,6 +80,39 @@ class DashXEventEmitter {
         if shouldDrain {
             drainNotificationClicks()
         }
+    }
+
+    func notificationClickListenerAdded(for emitter: DashXReactNative) {
+        lock.lock()
+        let isLegacy = self.eventEmitter === emitter && !self.explicitReadinessUsed
+        if isLegacy {
+            self.legacyListenerReady = true
+        }
+        lock.unlock()
+
+        guard isLegacy else { return }
+        // Native hears of the listener before JS has registered its callback, and a current
+        // bundle follows up with the explicit signal, so buffered taps are flushed later.
+        DispatchQueue.main.async { [weak self] in
+            self?.flushNotificationClicksIfPossible()
+        }
+    }
+
+    private func flushNotificationClicksIfPossible() {
+        lock.lock()
+        let shouldDrain = canDrainNotificationClicksLocked()
+        if shouldDrain {
+            self.flushingNotificationClicks = true
+        }
+        lock.unlock()
+
+        if shouldDrain {
+            drainNotificationClicks()
+        }
+    }
+
+    private func isNotificationClickListenerReadyLocked() -> Bool {
+        return self.explicitReadinessUsed ? self.notificationClickListenerReady : self.legacyListenerReady
     }
 
     func dispatch(name: String, body: Any?) {
@@ -107,7 +151,7 @@ class DashXEventEmitter {
               !self.pendingNotificationClicks.isEmpty,
               let emitter = self.eventEmitter,
               self.hasObservers,
-              self.notificationClickListenerReady,
+              isNotificationClickListenerReadyLocked(),
               emitter.callableJSModules != nil
         else {
             return false
@@ -123,7 +167,7 @@ class DashXEventEmitter {
             lock.lock()
             if let emitter = self.eventEmitter,
                self.hasObservers,
-               self.notificationClickListenerReady,
+               isNotificationClickListenerReadyLocked(),
                emitter.callableJSModules != nil,
                !self.pendingNotificationClicks.isEmpty {
                 emitterToSend = emitter

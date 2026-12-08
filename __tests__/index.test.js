@@ -29,6 +29,7 @@ const mockNativeModule = {
 };
 
 const mockAddListener = jest.fn(() => ({ remove: jest.fn() }));
+let mockListenerCount;
 
 jest.mock('react-native', () => ({
   NativeModules: {
@@ -36,6 +37,9 @@ jest.mock('react-native', () => ({
   },
   NativeEventEmitter: jest.fn().mockImplementation(() => ({
     addListener: mockAddListener,
+    get listenerCount() {
+      return mockListenerCount;
+    },
   })),
   Platform: {
     OS: 'ios',
@@ -670,6 +674,7 @@ describe('onNotificationClicked', () => {
   };
 
   afterEach(() => {
+    mockListenerCount = undefined;
     mockNativeModule.setNotificationClickListenerReady = jest.fn();
     subscriptions.splice(0).forEach((sub) => sub.remove());
     mockNativeModule.setNotificationClickListenerReady.mockClear();
@@ -757,27 +762,38 @@ describe('onNotificationClicked', () => {
     expect(innerRemove).toHaveBeenCalledTimes(1);
   });
 
-  it('ref-counts multiple listeners and makes remove() idempotent', () => {
+  it('signals ready for each listener, not ready only for the last removal, and makes remove() idempotent', () => {
     const sub1 = listen();
     const sub2 = listen();
 
     expect(
-      mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenCalledTimes(1);
-    expect(
-      mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenCalledWith(true);
+      mockNativeModule.setNotificationClickListenerReady.mock.calls
+    ).toEqual([[true], [true]]);
 
     sub1.remove();
     sub1.remove();
-    expect(
-      mockNativeModule.setNotificationClickListenerReady
-    ).toHaveBeenCalledTimes(1);
-
-    sub2.remove();
     expect(
       mockNativeModule.setNotificationClickListenerReady
     ).toHaveBeenCalledTimes(2);
+
+    sub2.remove();
+    expect(
+      mockNativeModule.setNotificationClickListenerReady.mock.calls
+    ).toEqual([[true], [true], [false]]);
+  });
+
+  it('keeps native ready while another copy of the module still listens', () => {
+    mockListenerCount = jest.fn(() => 2);
+    const sub1 = listen();
+    sub1.remove();
+    expect(mockListenerCount).toHaveBeenCalledWith('notificationClicked');
+    expect(
+      mockNativeModule.setNotificationClickListenerReady
+    ).not.toHaveBeenCalledWith(false);
+
+    mockListenerCount = jest.fn(() => 1);
+    const sub2 = listen();
+    sub2.remove();
     expect(
       mockNativeModule.setNotificationClickListenerReady
     ).toHaveBeenLastCalledWith(false);

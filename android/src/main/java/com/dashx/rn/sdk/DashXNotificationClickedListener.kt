@@ -1,5 +1,7 @@
 package com.dashx.rn.sdk
 
+import android.os.Handler
+import android.os.Looper
 import com.dashx.android.DashXLog
 import com.dashx.android.DashXNotificationListener
 import com.dashx.android.DashXPayload
@@ -18,7 +20,9 @@ internal const val MAX_PENDING_NOTIFICATION_CLICKS = 10
 internal data class PendingNotificationClick(
     val payload: DashXPayload,
     val action: NavigationAction?,
-    val actionIdentifier: String?
+    val actionIdentifier: String?,
+    // Tapped while no context was listening: goes to one context, not to each.
+    val buffered: Boolean = false
 )
 
 internal interface NotificationClickSink {
@@ -27,12 +31,23 @@ internal interface NotificationClickSink {
 }
 
 internal class NotificationClickDispatcher(
-    private val maxPending: Int = MAX_PENDING_NOTIFICATION_CLICKS
+    private val maxPending: Int = MAX_PENDING_NOTIFICATION_CLICKS,
+    private val defer: (() -> Unit) -> Unit = { it() }
 ) {
+    private class Registration(val sink: NotificationClickSink) {
+        var explicitReadinessUsed = false
+        var explicitReady = false
+        // A JS bundle older than `setNotificationClickListenerReady` only adds
+        // its listener, so that counts as ready until the first explicit signal.
+        var legacyReady = false
+        var listenerCount = 0
+
+        val ready: Boolean get() = if (explicitReadinessUsed) explicitReady else legacyReady
+        val canReceive: Boolean get() = ready && sink.isActive()
+    }
+
     private val lock = Any()
-    private var owner: Any? = null
-    private var sink: NotificationClickSink? = null
-    private var listenerReady = false
+    private val registrations = LinkedHashMap<Any, Registration>()
     private var flushing = false
     private val pending = ArrayDeque<PendingNotificationClick>()
 
@@ -41,8 +56,13 @@ internal class NotificationClickDispatcher(
         action: NavigationAction?,
         actionIdentifier: String?
     ): Boolean {
-        val click = PendingNotificationClick(payload, action, actionIdentifier)
         val shouldDrain = synchronized(lock) {
+            val click = PendingNotificationClick(
+                payload,
+                action,
+                actionIdentifier,
+                buffered = receiversLocked().isEmpty()
+            )
             if (pending.size >= maxPending) {
                 pending.removeFirst()
             }
@@ -59,26 +79,22 @@ internal class NotificationClickDispatcher(
 
     fun attach(owner: Any, sink: NotificationClickSink) {
         synchronized(lock) {
-            this.owner = owner
-            this.sink = sink
-            this.listenerReady = false
+            registrations[owner] = Registration(sink)
         }
     }
 
     fun detach(owner: Any) {
         synchronized(lock) {
-            if (this.owner === owner) {
-                this.owner = null
-                this.sink = null
-                this.listenerReady = false
-            }
+            registrations.remove(owner)
         }
     }
 
     fun setListenerReady(owner: Any, ready: Boolean) {
         val shouldDrain = synchronized(lock) {
-            if (this.owner !== owner) return
-            this.listenerReady = ready
+            val registration = registrations[owner] ?: return
+            registration.explicitReadinessUsed = true
+            registration.legacyReady = false
+            registration.explicitReady = ready
             if (!ready) return
             startDrainLocked()
         }
@@ -88,9 +104,32 @@ internal class NotificationClickDispatcher(
         }
     }
 
+    fun onListenerAdded(owner: Any, eventName: String) {
+        synchronized(lock) {
+            val registration = registrations[owner] ?: return
+            registration.listenerCount += 1
+            if (eventName != EVENT_NAME || registration.explicitReadinessUsed) return
+            registration.legacyReady = true
+        }
+        // Native hears of the listener before JS has registered its callback, and a
+        // current bundle follows up with the explicit signal, so buffered taps are
+        // flushed later.
+        defer { flushIfReady(owner) }
+    }
+
+    fun onListenersRemoved(owner: Any, count: Int) {
+        synchronized(lock) {
+            val registration = registrations[owner] ?: return
+            registration.listenerCount = (registration.listenerCount - count).coerceAtLeast(0)
+            if (registration.listenerCount == 0) {
+                registration.legacyReady = false
+            }
+        }
+    }
+
     fun flushIfReady(owner: Any) {
         val shouldDrain = synchronized(lock) {
-            if (this.owner !== owner) return
+            if (!registrations.containsKey(owner)) return
             startDrainLocked()
         }
 
@@ -99,9 +138,11 @@ internal class NotificationClickDispatcher(
         }
     }
 
+    private fun receiversLocked(): List<NotificationClickSink> =
+        registrations.values.filter { it.canReceive }.map { it.sink }
+
     private fun startDrainLocked(): Boolean {
-        val current = sink
-        if (flushing || pending.isEmpty() || current == null || !listenerReady || !current.isActive()) {
+        if (flushing || pending.isEmpty() || receiversLocked().isEmpty()) {
             return false
         }
         flushing = true
@@ -109,36 +150,43 @@ internal class NotificationClickDispatcher(
     }
 
     private fun drain() {
+        // Receivers that failed to take the click at the head of the queue.
+        val failed = mutableSetOf<NotificationClickSink>()
         while (true) {
-            val target: NotificationClickSink
+            val targets: List<NotificationClickSink>
             val click: PendingNotificationClick
             synchronized(lock) {
-                val current = sink
-                if (current == null || !listenerReady || !current.isActive() || pending.isEmpty()) {
+                val candidates = receiversLocked().filter { it !in failed }
+                if (candidates.isEmpty() || pending.isEmpty()) {
                     flushing = false
                     return
                 }
-                target = current
                 click = pending.removeFirst()
+                targets = if (click.buffered) candidates.take(1) else candidates
             }
 
-            val body = buildEventBodyOrNull(click) ?: continue
+            // A map is consumed by the emit that sends it, so each receiver gets its own.
+            val bodies = targets.map { buildEventBodyOrNull(click) }
+            if (bodies.any { it == null }) {
+                failed.clear()
+                continue
+            }
 
-            if (!emitBody(target, body)) {
-                val retryOnReplacement = synchronized(lock) {
-                    if (pending.size < maxPending) {
-                        pending.addFirst(click)
-                    }
-                    val current = sink
-                    if (current != null && current !== target && listenerReady && current.isActive()) {
-                        true
-                    } else {
-                        flushing = false
-                        false
-                    }
+            var delivered = false
+            for ((index, target) in targets.withIndex()) {
+                if (emitBody(target, bodies[index]!!)) {
+                    delivered = true
                 }
-                if (!retryOnReplacement) {
-                    return
+            }
+            if (delivered) {
+                failed.clear()
+                continue
+            }
+
+            failed.addAll(targets)
+            synchronized(lock) {
+                if (pending.size < maxPending) {
+                    pending.addFirst(click)
                 }
             }
         }
@@ -229,7 +277,9 @@ internal class NotificationClickDispatcher(
  * Returns `false` so the native SDK's default handling still runs.
  */
 object DashXNotificationClickedListener : DashXNotificationListener {
-    private val dispatcher = NotificationClickDispatcher()
+    private val dispatcher = NotificationClickDispatcher(
+        defer = { task -> Handler(Looper.getMainLooper()).post(task) }
+    )
 
     override fun onNotificationClicked(
         payload: DashXPayload,
@@ -260,6 +310,14 @@ object DashXNotificationClickedListener : DashXNotificationListener {
 
     fun setListenerReady(reactContext: ReactApplicationContext, ready: Boolean) {
         dispatcher.setListenerReady(reactContext, ready)
+    }
+
+    fun onListenerAdded(reactContext: ReactApplicationContext, eventName: String) {
+        dispatcher.onListenerAdded(reactContext, eventName)
+    }
+
+    fun onListenersRemoved(reactContext: ReactApplicationContext, count: Int) {
+        dispatcher.onListenersRemoved(reactContext, count)
     }
 
     fun flushIfReady(reactContext: ReactApplicationContext) {

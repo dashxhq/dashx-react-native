@@ -53,6 +53,12 @@ public final class DashXNotificationHandler: NSObject {
             return
         }
 
+        // A `dashx` block with no title, body or image has nothing to show.
+        guard dashxData.hasDisplayableContent else {
+            completionHandler(.noData)
+            return
+        }
+
         DashX.trackMessage(message: userInfo, event: .delivered)
 
         let content = UNMutableNotificationContent()
@@ -87,20 +93,18 @@ public final class DashXNotificationHandler: NSObject {
         // actually been added. iOS suspends the process the moment we call
         // `completionHandler`, so firing it before the async download + add
         // chain finishes was dropping notifications mid-flight. The 25s budget
-        // sits comfortably under iOS's ~30s background-push limit.
+        // sits comfortably under iOS's ~30s background-push limit. Nothing has
+        // been shown by then, so it reports `.failed`; `.newData` is kept for a
+        // notification that was scheduled.
         let fire = makeOnceFire(completionHandler)
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(25)) {
-            fire(.newData)
+            fire(.failed)
         }
 
-        if let imagePath = dashxData.image, let imageURL = URL(string: imagePath) {
-            createNotificationWithImage(id: dashxData.id, imageURL: imageURL, content: content) {
-                fire(.newData)
-            }
+        if let imageURL = dashxData.imageURL {
+            createNotificationWithImage(id: dashxData.id, imageURL: imageURL, content: content, completion: fire)
         } else {
-            createNotification(id: dashxData.id, content: content) {
-                fire(.newData)
-            }
+            createNotification(id: dashxData.id, content: content, completion: fire)
         }
     }
 
@@ -143,7 +147,7 @@ public final class DashXNotificationHandler: NSObject {
         let dashxData = userInfo.dashxNotificationData()
         let navigationAction = dashxData?.navigationAction(forActionIdentifier: response.actionIdentifier)
 
-        if response.actionIdentifier != UNNotificationDismissActionIdentifier {
+        if response.actionIdentifier != UNNotificationDismissActionIdentifier, dashxData != nil {
             let tapURL: URL?
             switch navigationAction {
             case .deepLink(let url), .richLanding(let url):
@@ -228,14 +232,16 @@ public final class DashXNotificationHandler: NSObject {
     private static func createNotification(
         id: String,
         content: UNMutableNotificationContent,
-        completion: @escaping () -> Void
+        completion: @escaping (UIBackgroundFetchResult) -> Void
     ) {
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error = error {
                 DashXLog.d(tag: #function, "Failed to schedule notification: \(error.localizedDescription)")
+                completion(.failed)
+                return
             }
-            completion()
+            completion(.newData)
         }
     }
 
@@ -243,27 +249,28 @@ public final class DashXNotificationHandler: NSObject {
         id: String,
         imageURL: URL,
         content: UNMutableNotificationContent,
-        completion: @escaping () -> Void
+        completion: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        let task = URLSession.shared.downloadTask(with: imageURL) { location, _, error in
-            guard let location = location, error == nil else {
-                createNotification(id: id, content: content, completion: completion)
-                return
+        let task = URLSession.shared.downloadTask(with: imageURL) { location, response, error in
+            // A 4xx or 5xx answer still downloads a file: its error page.
+            let statusOK = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? true
+            if let location = location, error == nil, statusOK {
+                let tmpFile = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString + ".png")
+                do {
+                    try FileManager.default.moveItem(at: location, to: tmpFile)
+                    content.attachments = [
+                        try UNNotificationAttachment(identifier: "\(id)-attachment", url: tmpFile, options: nil)
+                    ]
+                } catch {
+                    DashXLog.d(tag: #function, "Failed to attach notification image: \(error.localizedDescription)")
+                }
             }
 
-            let tmpDir = FileManager.default.temporaryDirectory
-            let tmpFile = tmpDir.appendingPathComponent(UUID().uuidString + ".png")
-
-            do {
-                try FileManager.default.moveItem(at: location, to: tmpFile)
-                let attachment = try UNNotificationAttachment(
-                    identifier: "\(id)-attachment",
-                    url: tmpFile,
-                    options: nil
-                )
-                content.attachments = [attachment]
-            } catch {
-                // fall through with no attachment
+            // An image-only push whose image could not be attached has nothing left to show.
+            if content.attachments.isEmpty, content.title.isEmpty, content.body.isEmpty {
+                completion(.failed)
+                return
             }
             createNotification(id: id, content: content, completion: completion)
         }

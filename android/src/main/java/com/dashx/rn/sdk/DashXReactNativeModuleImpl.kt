@@ -56,6 +56,14 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
         DashXNotificationClickedListener.setListenerReady(reactContext, ready)
     }
 
+    fun addListener(eventName: String) {
+        DashXNotificationClickedListener.onListenerAdded(reactContext, eventName)
+    }
+
+    fun removeListeners(count: Double) {
+        DashXNotificationClickedListener.onListenersRemoved(reactContext, count.toInt())
+    }
+
     fun setLogLevel(level: Double) {
         // JS contract: 0 = off, 1 = errors, 2 = debug
         // Native SDK:  OFF = -1, ERROR = 0, INFO = 1, DEBUG = 2

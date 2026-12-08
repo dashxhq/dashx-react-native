@@ -38,6 +38,21 @@ let _currentScreen = null;
 
 let _eventEmitter = null;
 let _notificationClickListenerCount = 0;
+// The emitter's count covers every copy of this module in the bundle; the
+// local count is the fallback for an emitter without `listenerCount`.
+function notificationClickListenerCount(emitter) {
+  return typeof emitter.listenerCount === 'function'
+    ? emitter.listenerCount('notificationClicked')
+    : _notificationClickListenerCount;
+}
+
+function signalNotificationClickListenerReady(ready) {
+  const native = getNativeDashX();
+  if (typeof native.setNotificationClickListenerReady === 'function') {
+    native.setNotificationClickListenerReady(ready);
+  }
+}
+
 function getEventEmitter() {
   if (!_eventEmitter) {
     _eventEmitter = new NativeEventEmitter(getNativeDashX());
@@ -339,22 +354,15 @@ const DashX = {
         'DashX.onNotificationClicked: callback must be a function'
       );
     }
-    const subscription = getEventEmitter().addListener(
-      'notificationClicked',
-      callback
-    );
+    const emitter = getEventEmitter();
+    const subscription = emitter.addListener('notificationClicked', callback);
     _notificationClickListenerCount += 1;
-    if (_notificationClickListenerCount === 1) {
-      try {
-        const native = getNativeDashX();
-        if (typeof native.setNotificationClickListenerReady === 'function') {
-          native.setNotificationClickListenerReady(true);
-        }
-      } catch (error) {
-        _notificationClickListenerCount -= 1;
-        subscription.remove();
-        throw error;
-      }
+    try {
+      signalNotificationClickListenerReady(true);
+    } catch (error) {
+      _notificationClickListenerCount -= 1;
+      subscription.remove();
+      throw error;
     }
 
     let removed = false;
@@ -362,19 +370,14 @@ const DashX = {
       remove() {
         if (removed) return;
         removed = true;
+        // Counted before this listener is removed, so the last one sees 1.
+        const isLast = notificationClickListenerCount(emitter) <= 1;
         _notificationClickListenerCount = Math.max(
           0,
           _notificationClickListenerCount - 1
         );
         try {
-          if (_notificationClickListenerCount === 0) {
-            const native = getNativeDashX();
-            if (
-              typeof native.setNotificationClickListenerReady === 'function'
-            ) {
-              native.setNotificationClickListenerReady(false);
-            }
-          }
+          if (isLast) signalNotificationClickListenerReady(false);
         } finally {
           subscription.remove();
         }

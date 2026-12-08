@@ -355,4 +355,164 @@ class NotificationClickDispatcherTest {
 
         assertEquals(listOf("during-reload"), emittedIds(secondSink))
     }
+
+    @Test
+    fun secondContextDoesNotDisableTheFirstContextsListener() {
+        val dispatcher = NotificationClickDispatcher()
+        val foreground = Any()
+        val foregroundSink = FakeSink(active = true)
+        dispatcher.attach(foreground, foregroundSink)
+        dispatcher.setListenerReady(foreground, true)
+
+        val background = Any()
+        val backgroundSink = FakeSink(active = true)
+        dispatcher.attach(background, backgroundSink)
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-1"), null, null)
+        assertEquals(listOf("tap-1"), emittedIds(foregroundSink))
+        assertTrue(backgroundSink.emitted.isEmpty())
+
+        dispatcher.detach(background)
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-2"), null, null)
+        assertEquals(listOf("tap-1", "tap-2"), emittedIds(foregroundSink))
+    }
+
+    @Test
+    fun warmTapReachesEveryReadyContextOnce() {
+        val dispatcher = NotificationClickDispatcher()
+        val first = Any()
+        val firstSink = FakeSink(active = true)
+        val second = Any()
+        val secondSink = FakeSink(active = true)
+        dispatcher.attach(first, firstSink)
+        dispatcher.attach(second, secondSink)
+        dispatcher.setListenerReady(first, true)
+        dispatcher.setListenerReady(second, true)
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-1"), null, null)
+
+        assertEquals(listOf("tap-1"), emittedIds(firstSink))
+        assertEquals(listOf("tap-1"), emittedIds(secondSink))
+    }
+
+    @Test
+    fun coldStartQueueIsDrainedOnceByTheFirstReadyContext() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-1"), null, null)
+
+        val first = Any()
+        val firstSink = FakeSink(active = true)
+        val second = Any()
+        val secondSink = FakeSink(active = true)
+        dispatcher.attach(first, firstSink)
+        dispatcher.attach(second, secondSink)
+
+        dispatcher.setListenerReady(first, true)
+        dispatcher.setListenerReady(second, true)
+
+        assertEquals(listOf("cold-1"), emittedIds(firstSink))
+        assertTrue(secondSink.emitted.isEmpty())
+    }
+
+    @Test
+    fun olderBundleThatOnlyAddsItsListenerStillReceivesWarmTaps() {
+        val deferred = mutableListOf<() -> Unit>()
+        val dispatcher = NotificationClickDispatcher(defer = { deferred.add(it) })
+        val owner = Any()
+        val sink = FakeSink(active = true)
+        dispatcher.attach(owner, sink)
+
+        dispatcher.onListenerAdded(owner, "messageReceived")
+        dispatcher.onNotificationClicked(DashXPayload(id = "before-listener"), null, null)
+        assertTrue(sink.emitted.isEmpty())
+
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        assertTrue("adding the listener must not flush synchronously", sink.emitted.isEmpty())
+
+        deferred.removeAt(0).invoke()
+        assertEquals(listOf("before-listener"), emittedIds(sink))
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "warm"), null, null)
+        assertEquals(listOf("before-listener", "warm"), emittedIds(sink))
+
+        dispatcher.onListenersRemoved(owner, 2)
+        dispatcher.onNotificationClicked(DashXPayload(id = "after-removal"), null, null)
+        assertEquals(listOf("before-listener", "warm"), emittedIds(sink))
+    }
+
+    @Test
+    fun explicitReadinessOverridesTheListenerFallback() {
+        val deferred = mutableListOf<() -> Unit>()
+        val dispatcher = NotificationClickDispatcher(defer = { deferred.add(it) })
+        val owner = Any()
+        val sink = FakeSink(active = true)
+        dispatcher.attach(owner, sink)
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-1"), null, null)
+
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        dispatcher.setListenerReady(owner, true)
+        assertEquals(listOf("cold-1"), emittedIds(sink))
+
+        deferred.removeAt(0).invoke()
+        assertEquals("the deferred flush must not replay", listOf("cold-1"), emittedIds(sink))
+
+        dispatcher.setListenerReady(owner, false)
+        dispatcher.onNotificationClicked(DashXPayload(id = "buffered"), null, null)
+        dispatcher.onListenerAdded(owner, "notificationClicked")
+        assertEquals(
+            "a listener added after an explicit signal does not count as ready",
+            listOf("cold-1"),
+            emittedIds(sink)
+        )
+        assertTrue("no flush is scheduled once readiness is explicit", deferred.isEmpty())
+    }
+
+    @Test
+    fun bufferedTapGoesToOneContextEvenWhenAnotherBecomesReadyMidDrain() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-1"), null, null)
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-2"), null, null)
+
+        val second = Any()
+        val secondSink = FakeSink(active = true)
+        val first = Any()
+        val firstSink = FakeSink(active = true) { _, _ ->
+            dispatcher.setListenerReady(second, true)
+            true
+        }
+        dispatcher.attach(first, firstSink)
+        dispatcher.attach(second, secondSink)
+
+        dispatcher.setListenerReady(first, true)
+
+        assertEquals(listOf("cold-1", "cold-2"), emittedIds(firstSink))
+        assertTrue(secondSink.emitted.isEmpty())
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "warm-3"), null, null)
+        assertEquals(listOf("cold-1", "cold-2", "warm-3"), emittedIds(firstSink))
+        assertEquals(listOf("warm-3"), emittedIds(secondSink))
+    }
+
+    @Test
+    fun bufferedTapFallsBackToTheNextContextWhenTheFirstFails() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-1"), null, null)
+
+        val first = Any()
+        val firstSink = FakeSink(active = true) { _, _ -> false }
+        val second = Any()
+        val secondSink = FakeSink(active = true)
+        dispatcher.attach(first, firstSink)
+        dispatcher.attach(second, secondSink)
+        dispatcher.setListenerReady(second, true)
+        assertEquals(listOf("cold-1"), emittedIds(secondSink))
+
+        dispatcher.setListenerReady(second, false)
+        dispatcher.onNotificationClicked(DashXPayload(id = "cold-2"), null, null)
+        dispatcher.setListenerReady(first, true)
+        assertTrue(firstSink.emitted.isEmpty())
+        dispatcher.setListenerReady(second, true)
+
+        assertEquals(listOf("cold-1", "cold-2"), emittedIds(secondSink))
+    }
 }

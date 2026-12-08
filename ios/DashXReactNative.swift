@@ -27,6 +27,13 @@ class DashXReactNative: RCTEventEmitter {
         DashXEventEmitter.instance.setObserving(false, for: self)
     }
 
+    override func addListener(_ eventName: String!) {
+        super.addListener(eventName)
+        if eventName == "notificationClicked" {
+            DashXEventEmitter.instance.notificationClickListenerAdded(for: self)
+        }
+    }
+
     override func invalidate() {
         DashXEventEmitter.instance.unregisterEventEmitter(self)
         super.invalidate()
