@@ -235,6 +235,74 @@ class NotificationClickDispatcherTest {
     }
 
     @Test
+    fun throwingEmitRequeuesClickAtFrontForReplacementBridge() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-1"), null, null)
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-2"), null, null)
+
+        val firstOwner = Any()
+        val firstSink = FakeSink(active = true) { _, _ -> throw IllegalStateException("bridge gone") }
+
+        dispatcher.attach(firstOwner, firstSink)
+        dispatcher.setListenerReady(firstOwner, true)
+        assertTrue(firstSink.emitted.isEmpty())
+
+        val secondOwner = Any()
+        val secondSink = FakeSink(active = true)
+        dispatcher.attach(secondOwner, secondSink)
+        dispatcher.setListenerReady(secondOwner, true)
+        assertEquals(listOf("tap-1", "tap-2"), emittedIds(secondSink))
+    }
+
+    @Test
+    fun replacementBridgeReadyDuringFailedEmitReceivesClicksInSameDrain() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-1"), null, null)
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-2"), null, null)
+
+        val secondOwner = Any()
+        val secondSink = FakeSink(active = true)
+        val firstOwner = Any()
+        val firstSink = FakeSink(active = true) { _, _ ->
+            dispatcher.attach(secondOwner, secondSink)
+            dispatcher.setListenerReady(secondOwner, true)
+            false
+        }
+
+        dispatcher.attach(firstOwner, firstSink)
+        dispatcher.setListenerReady(firstOwner, true)
+
+        assertTrue(firstSink.emitted.isEmpty())
+        assertEquals(listOf("tap-1", "tap-2"), emittedIds(secondSink))
+    }
+
+    @Test
+    fun dropsClickWhosePayloadCannotBeConvertedWithoutBlockingLaterClicks() {
+        val dispatcher = NotificationClickDispatcher()
+        dispatcher.onNotificationClicked(DashXPayload(id = "poison"), null, null)
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-2"), null, null)
+
+        var failNextCreate = true
+        WritableFactory.createMap = {
+            if (failNextCreate) {
+                failNextCreate = false
+                error("conversion failed")
+            }
+            JavaOnlyMap()
+        }
+
+        val owner = Any()
+        val sink = FakeSink(active = true)
+        dispatcher.attach(owner, sink)
+        dispatcher.setListenerReady(owner, true)
+
+        assertEquals(listOf("tap-2"), emittedIds(sink))
+
+        dispatcher.onNotificationClicked(DashXPayload(id = "tap-3"), null, null)
+        assertEquals(listOf("tap-2", "tap-3"), emittedIds(sink))
+    }
+
+    @Test
     fun dropsOldestWhenBufferExceedsCapacity() {
         val dispatcher = NotificationClickDispatcher(maxPending = 3)
         for (i in 1..5) {

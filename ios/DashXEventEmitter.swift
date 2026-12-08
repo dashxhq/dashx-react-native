@@ -135,27 +135,7 @@ class DashXEventEmitter {
             }
             lock.unlock()
 
-            guard let emitter = emitterToSend else { return }
-
-            if emitter.callableJSModules == nil {
-                lock.lock()
-                if self.pendingNotificationClicks.count < Self.maxPendingNotificationClicks {
-                    self.pendingNotificationClicks.insert(bodyToSend, at: 0)
-                }
-                if let nextEmitter = self.eventEmitter,
-                   nextEmitter !== emitter,
-                   self.hasObservers,
-                   self.notificationClickListenerReady,
-                   nextEmitter.callableJSModules != nil {
-                    lock.unlock()
-                    continue
-                }
-                self.flushingNotificationClicks = false
-                lock.unlock()
-                return
-            }
-
-            emitter.sendEvent(withName: Self.notificationClickedEvent, body: bodyToSend)
+            emitterToSend?.sendEvent(withName: Self.notificationClickedEvent, body: bodyToSend)
         }
     }
 }

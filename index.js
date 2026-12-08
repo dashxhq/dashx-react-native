@@ -345,9 +345,15 @@ const DashX = {
     );
     _notificationClickListenerCount += 1;
     if (_notificationClickListenerCount === 1) {
-      const native = getNativeDashX();
-      if (typeof native.setNotificationClickListenerReady === 'function') {
-        native.setNotificationClickListenerReady(true);
+      try {
+        const native = getNativeDashX();
+        if (typeof native.setNotificationClickListenerReady === 'function') {
+          native.setNotificationClickListenerReady(true);
+        }
+      } catch (error) {
+        _notificationClickListenerCount -= 1;
+        subscription.remove();
+        throw error;
       }
     }
 
@@ -360,13 +366,18 @@ const DashX = {
           0,
           _notificationClickListenerCount - 1
         );
-        if (_notificationClickListenerCount === 0) {
-          const native = getNativeDashX();
-          if (typeof native.setNotificationClickListenerReady === 'function') {
-            native.setNotificationClickListenerReady(false);
+        try {
+          if (_notificationClickListenerCount === 0) {
+            const native = getNativeDashX();
+            if (
+              typeof native.setNotificationClickListenerReady === 'function'
+            ) {
+              native.setNotificationClickListenerReady(false);
+            }
           }
+        } finally {
+          subscription.remove();
         }
-        subscription.remove();
       },
     };
   },

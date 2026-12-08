@@ -122,7 +122,9 @@ internal class NotificationClickDispatcher(
                 click = pending.removeFirst()
             }
 
-            if (!emitClick(target, click)) {
+            val body = buildEventBodyOrNull(click) ?: continue
+
+            if (!emitBody(target, body)) {
                 val retryOnReplacement = synchronized(lock) {
                     if (pending.size < maxPending) {
                         pending.addFirst(click)
@@ -142,9 +144,20 @@ internal class NotificationClickDispatcher(
         }
     }
 
-    private fun emitClick(target: NotificationClickSink, click: PendingNotificationClick): Boolean {
+    private fun buildEventBodyOrNull(click: PendingNotificationClick): WritableMap? {
         return try {
-            target.emit(EVENT_NAME, buildEventBody(click))
+            buildEventBody(click)
+        } catch (t: Throwable) {
+            runCatching {
+                DashXLog.e(TAG, "Dropping $EVENT_NAME with unconvertible payload: ${t.message}")
+            }
+            null
+        }
+    }
+
+    private fun emitBody(target: NotificationClickSink, body: WritableMap): Boolean {
+        return try {
+            target.emit(EVENT_NAME, body)
         } catch (t: Throwable) {
             runCatching {
                 DashXLog.e(TAG, "Failed to emit $EVENT_NAME: ${t.message}")
