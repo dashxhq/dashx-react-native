@@ -37,6 +37,22 @@ let _destination = null;
 let _currentScreen = null;
 
 let _eventEmitter = null;
+let _notificationClickListenerCount = 0;
+// The emitter's count covers every copy of this module in the bundle; the
+// local count is the fallback for an emitter without `listenerCount`.
+function notificationClickListenerCount(emitter) {
+  return typeof emitter.listenerCount === 'function'
+    ? emitter.listenerCount('notificationClicked')
+    : _notificationClickListenerCount;
+}
+
+function signalNotificationClickListenerReady(ready) {
+  const native = getNativeDashX();
+  if (typeof native.setNotificationClickListenerReady === 'function') {
+    native.setNotificationClickListenerReady(ready);
+  }
+}
+
 function getEventEmitter() {
   if (!_eventEmitter) {
     _eventEmitter = new NativeEventEmitter(getNativeDashX());
@@ -338,7 +354,41 @@ const DashX = {
         'DashX.onNotificationClicked: callback must be a function'
       );
     }
-    return getEventEmitter().addListener('notificationClicked', callback);
+    const emitter = getEventEmitter();
+    // Native treats a listener added before any explicit signal as ready, for
+    // older bundles. Signalling first keeps it buffering until the callback
+    // below is registered.
+    if (notificationClickListenerCount(emitter) === 0) {
+      signalNotificationClickListenerReady(false);
+    }
+    const subscription = emitter.addListener('notificationClicked', callback);
+    _notificationClickListenerCount += 1;
+    try {
+      signalNotificationClickListenerReady(true);
+    } catch (error) {
+      _notificationClickListenerCount -= 1;
+      subscription.remove();
+      throw error;
+    }
+
+    let removed = false;
+    return {
+      remove() {
+        if (removed) return;
+        removed = true;
+        // Counted before this listener is removed, so the last one sees 1.
+        const isLast = notificationClickListenerCount(emitter) <= 1;
+        _notificationClickListenerCount = Math.max(
+          0,
+          _notificationClickListenerCount - 1
+        );
+        try {
+          if (isLast) signalNotificationClickListenerReady(false);
+        } finally {
+          subscription.remove();
+        }
+      },
+    };
   },
 };
 

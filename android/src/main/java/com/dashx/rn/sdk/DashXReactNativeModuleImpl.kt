@@ -29,19 +29,39 @@ import kotlinx.serialization.json.jsonObject
 class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationContext) {
     private val tag = DashXReactNativeModuleImpl::class.java.simpleName
 
-    // Bridges SDK notification-click callbacks to the JS
-    // `DashX.onNotificationClicked` listener. Registered in `initialize`,
-    // removed in `invalidate` so we don't leak across RN reloads.
-    private val notificationClickedListener = DashXNotificationClickedListener(reactContext)
+    private val lifecycleEventListener = object : LifecycleEventListener {
+        override fun onHostResume() {
+            DashXNotificationClickedListener.flushIfReady(reactContext)
+        }
+
+        override fun onHostPause() {}
+
+        override fun onHostDestroy() {}
+    }
 
     fun initialize() {
         MessageReceivedEventHolder.reactContext = reactContext
-        DashX.registerNotificationListener(notificationClickedListener)
+        reactContext.addLifecycleEventListener(lifecycleEventListener)
+        DashXNotificationClickedListener.attach(reactContext)
+        DashX.registerNotificationListener(DashXNotificationClickedListener)
     }
 
     fun invalidate() {
         MessageReceivedEventHolder.reactContext = null
-        DashX.unregisterNotificationListener(notificationClickedListener)
+        reactContext.removeLifecycleEventListener(lifecycleEventListener)
+        DashXNotificationClickedListener.detach(reactContext)
+    }
+
+    fun setNotificationClickListenerReady(ready: Boolean) {
+        DashXNotificationClickedListener.setListenerReady(reactContext, ready)
+    }
+
+    fun addListener(eventName: String) {
+        DashXNotificationClickedListener.onListenerAdded(reactContext, eventName)
+    }
+
+    fun removeListeners(count: Double) {
+        DashXNotificationClickedListener.onListenersRemoved(reactContext, count.toInt())
     }
 
     fun setLogLevel(level: Double) {
