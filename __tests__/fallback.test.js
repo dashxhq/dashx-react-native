@@ -23,6 +23,7 @@ const mockNativeModule = {
   trackNotificationNavigation: jest.fn(),
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
+  setNotificationClickListenerReady: jest.fn(),
   addListener: jest.fn(),
   removeListeners: jest.fn(),
 };

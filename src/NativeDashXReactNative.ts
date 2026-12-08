@@ -38,6 +38,8 @@ export interface Spec extends TurboModule {
   requestNotificationPermission(fallbackToSettings: boolean): Promise<number>;
   getNotificationPermissionStatus(): Promise<number>;
 
+  setNotificationClickListenerReady(ready: boolean): void;
+
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 }

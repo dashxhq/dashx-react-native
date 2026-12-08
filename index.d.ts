@@ -450,11 +450,15 @@ export interface DashXInstance {
 
   /**
    * Register a listener for notification tap events. Fired when the user taps
-   * a DashX notification or one of its action buttons. The callback receives
-   * the full notification payload, the resolved `NavigationAction` (parsed
-   * from the payload; `null` if no navigation intent could be resolved), and
-   * the raw `actionIdentifier` from `UNNotificationResponse`.
-   * Returns a subscription that can be removed via `.remove()`.
+   * a DashX notification or one of its action buttons, including a tap that
+   * cold-started the app before JavaScript attached a listener (buffered in
+   * memory natively and delivered once the first listener registers; replay is
+   * best-effort across mid-flight listener removal and bridge reloads). The
+   * callback receives the full notification payload, the resolved
+   * `NavigationAction` (parsed from the payload; `null` if no navigation
+   * intent could be resolved), and the raw `actionIdentifier` (`""` for body
+   * taps on Android). Returns a subscription that can be removed via
+   * `.remove()`.
    */
   onNotificationClicked(
     callback: (event: NotificationClickedEvent) => void

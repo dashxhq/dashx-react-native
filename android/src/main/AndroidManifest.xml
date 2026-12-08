@@ -15,5 +15,9 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <provider
+            android:name="com.dashx.rn.sdk.DashXNotificationClickInitProvider"
+            android:authorities="${applicationId}.dashx-rn-notification-click-init"
+            android:exported="false" />
     </application>
 </manifest>

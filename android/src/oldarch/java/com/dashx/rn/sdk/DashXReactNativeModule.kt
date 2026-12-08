@@ -104,12 +104,12 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
         impl.getNotificationPermissionStatus(promise)
 
     @ReactMethod
-    fun addListener(eventName: String) {
-        // Required for RN built-in Event Emitter Calls
-    }
+    fun setNotificationClickListenerReady(ready: Boolean) =
+        impl.setNotificationClickListenerReady(ready)
 
     @ReactMethod
-    fun removeListeners(count: Double) {
-        // Required for RN built-in Event Emitter Calls
-    }
+    fun addListener(eventName: String) = impl.addListener(eventName)
+
+    @ReactMethod
+    fun removeListeners(count: Double) = impl.removeListeners(count)
 }
