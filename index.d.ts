@@ -202,6 +202,36 @@ export declare const DashXTouchCapture: ComponentType<DashXTouchCaptureProps>;
  */
 export declare const DashXNoCapture: ComponentType<ViewProps>;
 
+/**
+ * The state of a Live Activity (iOS) or Live Update (Android). DashX reads the standard fields
+ * below; any other key is kept and reaches the app's own rendering.
+ */
+export interface LiveActivityState {
+  title?: string;
+  body?: string;
+  /** Short text Android 16 shows in the status bar chip. */
+  shortCriticalText?: string;
+  /** Epoch seconds; Android counts down to it. */
+  etaTimestamp?: number;
+  progress?: {
+    current?: number;
+    total?: number;
+    indeterminate?: boolean;
+    color?: string;
+    trackerIcon?: string;
+    segments?: { length: number; color?: string }[];
+    points?: { position: number; color?: string }[];
+  };
+  custom?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** When an ended activity leaves the screen. `afterSeconds` is 1 to 14400. */
+export type LiveActivityDismissPolicy =
+  | { kind: 'DEFAULT' }
+  | { kind: 'IMMEDIATE' }
+  | { kind: 'AFTER_SECONDS'; afterSeconds: number };
+
 export interface DashXInstance {
   /**
    * Initialize the SDK with your public key and optional configuration.
@@ -433,6 +463,53 @@ export interface DashXInstance {
    * Resolves with a NotificationPermissionStatus integer.
    */
   getNotificationPermissionStatus(): Promise<NotificationPermissionStatus>;
+
+  /**
+   * Connects Live Activities to DashX (iOS 16.1+): reports activity tokens and, on iOS 17.2+,
+   * lets DashX start one by push. Call once at launch, after `configure`. The app's widget
+   * extension renders `DashXDefaultActivityAttributes` from `DashX/WidgetAttributes`. Android
+   * needs no setup.
+   */
+  setupLiveActivities(): Promise<void>;
+
+  /**
+   * Starts a Live Activity (iOS) or Live Update (Android) on this device, and records it in DashX
+   * for the identified user so the server can update and end it.
+   *
+   * @param activityType On Android, the type the update is recorded and rendered as (default
+   *   `DashXDefaultActivityAttributes`). iOS always starts `DashXDefaultActivityAttributes`.
+   */
+  startLiveActivity(
+    activityKey: string,
+    attributes: Record<string, unknown> | null,
+    state: LiveActivityState,
+    activityType?: string
+  ): Promise<{ activityKey: string }>;
+
+  /**
+   * Shows a new state on this device only; DashX is not told. Does nothing when no activity with
+   * the key is running.
+   */
+  updateLiveActivity(activityKey: string, state: LiveActivityState): Promise<void>;
+
+  /**
+   * Ends the activity on this device only, showing `state` when given; DashX is not told. Does
+   * nothing when no activity with the key is running.
+   */
+  endLiveActivity(
+    activityKey: string,
+    state?: LiveActivityState | null,
+    dismissPolicy?: LiveActivityDismissPolicy | null
+  ): Promise<void>;
+
+  /**
+   * Whether Android 16 may promote Live Updates to the status bar and lock screen. Always `false`
+   * on iOS and before Android 16.
+   */
+  canPostPromotedNotifications(): Promise<boolean>;
+
+  /** Opens Android's setting for promoted Live Updates. Does nothing on iOS. */
+  openPromotedNotificationSettings(): Promise<void>;
 
   /**
    * Register a listener for links the SDK passes on (iOS only). In apps that

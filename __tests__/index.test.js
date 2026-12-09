@@ -24,6 +24,12 @@ const mockNativeModule = {
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
   setNotificationClickListenerReady: jest.fn(),
+  setupLiveActivities: jest.fn(),
+  startLiveActivity: jest.fn(),
+  updateLiveActivity: jest.fn(),
+  endLiveActivity: jest.fn(),
+  canPostPromotedNotifications: jest.fn(),
+  openPromotedNotificationSettings: jest.fn(),
   addListener: jest.fn(),
   removeListeners: jest.fn(),
 };
@@ -74,7 +80,9 @@ describe('configure', () => {
 
   it('throws if options is not an object', () => {
     expect(() => DashX.configure(null)).toThrow('options must be an object');
-    expect(() => DashX.configure('string')).toThrow('options must be an object');
+    expect(() => DashX.configure('string')).toThrow(
+      'options must be an object'
+    );
   });
 
   it('throws if publicKey is missing', () => {
@@ -400,9 +408,7 @@ describe('setLogLevel', () => {
   });
 
   it('throws if level is not a number', () => {
-    expect(() => DashX.setLogLevel('debug')).toThrow(
-      'level must be a number'
-    );
+    expect(() => DashX.setLogLevel('debug')).toThrow('level must be a number');
   });
 });
 
@@ -472,15 +478,21 @@ describe('uploadAsset', () => {
   });
 
   it('throws if filePath is missing', () => {
-    expect(() => DashX.uploadAsset(null, 'r', 'a')).toThrow('filePath must be a string');
+    expect(() => DashX.uploadAsset(null, 'r', 'a')).toThrow(
+      'filePath must be a string'
+    );
   });
 
   it('throws if resource is missing', () => {
-    expect(() => DashX.uploadAsset('/path', null, 'a')).toThrow('resource must be a string');
+    expect(() => DashX.uploadAsset('/path', null, 'a')).toThrow(
+      'resource must be a string'
+    );
   });
 
   it('throws if attribute is missing', () => {
-    expect(() => DashX.uploadAsset('/path', 'r', null)).toThrow('attribute must be a string');
+    expect(() => DashX.uploadAsset('/path', 'r', null)).toThrow(
+      'attribute must be a string'
+    );
   });
 });
 
@@ -620,7 +632,10 @@ describe('trackNotificationNavigation', () => {
   it('no-ops on Android', () => {
     const { Platform } = require('react-native');
     Platform.OS = 'android';
-    DashX.trackNotificationNavigation({ type: 'deepLink', url: 'https://example.com' });
+    DashX.trackNotificationNavigation({
+      type: 'deepLink',
+      url: 'https://example.com',
+    });
     expect(mockNativeModule.trackNotificationNavigation).not.toHaveBeenCalled();
     Platform.OS = 'ios';
   });
@@ -979,5 +994,118 @@ describe('trackNavigation', () => {
     expect(() => DashX.trackNavigation({ current: {} })).toThrow(
       'navigationRef must be a NavigationContainer ref'
     );
+  });
+});
+
+// --- Live Activities ---
+describe('Live Activities', () => {
+  const state = { title: 'Preparing', progress: { current: 25, total: 100 } };
+
+  it('passes a start to native, with missing optional arguments as null', () => {
+    DashX.startLiveActivity('order_1', { orderNumber: '#1' }, state, 'Order');
+    DashX.startLiveActivity('order_2', null, state);
+    expect(mockNativeModule.startLiveActivity.mock.calls).toEqual([
+      ['order_1', { orderNumber: '#1' }, state, 'Order'],
+      ['order_2', {}, state, null],
+    ]);
+  });
+
+  it('refuses a key or state DashX would refuse, before calling native', () => {
+    for (const key of [undefined, '', '   ', 'k'.repeat(256), 42]) {
+      expect(() => DashX.startLiveActivity(key, {}, state)).toThrow(
+        'activityKey must be a string of 1 to 255 characters'
+      );
+    }
+    expect(() => DashX.startLiveActivity('order_1', [], state)).toThrow(
+      'attributes must be an object'
+    );
+    for (const bad of [null, [], 'title']) {
+      expect(() => DashX.updateLiveActivity('order_1', bad)).toThrow(
+        'state must be an object'
+      );
+    }
+    for (const type of [7, '', '  ', 't'.repeat(256)]) {
+      expect(() => DashX.startLiveActivity('order_1', {}, state, type)).toThrow(
+        'activityType must be a string of 1 to 255 characters'
+      );
+    }
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(() =>
+        DashX.startLiveActivity('order_1', {}, { progress: { current: bad } })
+      ).toThrow('state.progress.current must hold only finite numbers');
+      expect(() =>
+        DashX.startLiveActivity('order_1', { points: [1, bad] }, state)
+      ).toThrow('attributes.points.1 must hold only finite numbers');
+      expect(() => DashX.endLiveActivity('order_1', { eta: bad })).toThrow(
+        'state.eta must hold only finite numbers'
+      );
+    }
+    expect(mockNativeModule.startLiveActivity).not.toHaveBeenCalled();
+    expect(mockNativeModule.updateLiveActivity).not.toHaveBeenCalled();
+  });
+
+  it('accepts every dismiss policy DashX accepts and nothing else', () => {
+    DashX.endLiveActivity('order_1');
+    DashX.endLiveActivity('order_1', state, { kind: 'IMMEDIATE' });
+    DashX.endLiveActivity('order_1', null, {
+      kind: 'AFTER_SECONDS',
+      afterSeconds: 14400,
+    });
+    expect(mockNativeModule.endLiveActivity.mock.calls).toEqual([
+      ['order_1', null, null],
+      ['order_1', state, { kind: 'IMMEDIATE' }],
+      ['order_1', null, { kind: 'AFTER_SECONDS', afterSeconds: 14400 }],
+    ]);
+
+    const refused = [
+      [
+        { kind: 'LATER' },
+        'kind must be one of DEFAULT, IMMEDIATE, AFTER_SECONDS',
+      ],
+      ['IMMEDIATE', 'kind must be one of'],
+      [{ kind: 'AFTER_SECONDS' }, 'whole number from 1 to 14400'],
+      [
+        { kind: 'AFTER_SECONDS', afterSeconds: 14401 },
+        'whole number from 1 to 14400',
+      ],
+      [
+        { kind: 'AFTER_SECONDS', afterSeconds: 1.5 },
+        'whole number from 1 to 14400',
+      ],
+      [
+        { kind: 'IMMEDIATE', afterSeconds: 30 },
+        'applies only to AFTER_SECONDS',
+      ],
+    ];
+    for (const [policy, message] of refused) {
+      expect(() => DashX.endLiveActivity('order_1', null, policy)).toThrow(
+        message
+      );
+    }
+    expect(mockNativeModule.endLiveActivity).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers promotion questions natively on Android only', async () => {
+    const { Platform } = require('react-native');
+    await expect(DashX.canPostPromotedNotifications()).resolves.toBe(false);
+    await expect(
+      DashX.openPromotedNotificationSettings()
+    ).resolves.toBeUndefined();
+    expect(
+      mockNativeModule.canPostPromotedNotifications
+    ).not.toHaveBeenCalled();
+
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockNativeModule.canPostPromotedNotifications.mockResolvedValueOnce(true);
+      await expect(DashX.canPostPromotedNotifications()).resolves.toBe(true);
+      DashX.openPromotedNotificationSettings();
+    } finally {
+      Platform.OS = os;
+    }
+    expect(
+      mockNativeModule.openPromotedNotificationSettings
+    ).toHaveBeenCalled();
   });
 });

@@ -21,14 +21,17 @@ Pod::Spec.new do |s|
   install_modules_dependencies(s)
 
   # DashX iOS SDK — consumers must provide the source in their Podfile:
-  #   pod 'DashX/SDK', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.8.2'
+  #   pod 'DashX/SDK', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.9.0'
   # For local development:
   #   pod 'DashX', :path => '../dashx-ios'
   #
-  # Floor of 1.8.2: 1.8.1 recognises a notification without a title or a body and adds
-  # DashXNotificationData.hasDisplayableContent / imageURL; 1.8.2 adds
-  # DashXNotificationKeys.deliveryTracked.
-  s.dependency "DashX/SDK", ">= 1.8.2"
+  # Floor of 1.9.0: DashXLiveActivities and DashX/WidgetAttributes.
+  s.dependency "DashX/SDK", ">= 1.9.0"
+
+  # DashXDefaultActivityAttributes, which the bridge starts activities with. The app's widget
+  # extension target adds `pod 'DashX/WidgetAttributes'` too, so both share one module.
+  s.dependency "DashX/WidgetAttributes", ">= 1.9.0"
+  s.weak_frameworks = "ActivityKit"
 
   # Hard dependency so that `canImport(FirebaseMessaging)`
   # evaluates at this pod's compile time, where consumer-Podfile pods aren't

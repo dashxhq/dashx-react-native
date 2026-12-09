@@ -1,5 +1,9 @@
 import Foundation
 import DashX
+import DashXWidgetAttributes
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 
 @objc(DashXReactNative)
 class DashXReactNative: RCTEventEmitter {
@@ -310,5 +314,153 @@ class DashXReactNative: RCTEventEmitter {
     @objc(setNotificationClickListenerReady:)
     func setNotificationClickListenerReady(_ ready: Bool) {
         DashXEventEmitter.instance.setNotificationClickListenerReady(ready, for: self)
+    }
+
+    // MARK: - Live Activities
+
+    @objc(setupLiveActivities:reject:)
+    func setupLiveActivities(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        if #available(iOS 16.1, *) {
+            DashXLiveActivities.register(DashXDefaultActivityAttributes.self, activityKey: \.activityKey)
+        }
+        resolve(nil)
+    }
+
+    /// Activities started here use `DashXDefaultActivityAttributes`, the type the app's widget
+    /// renders and DashX starts by push, so `activityType` applies on Android only.
+    @objc(startLiveActivity:attributes:state:activityType:resolve:reject:)
+    func startLiveActivity(_ activityKey: String, attributes: NSDictionary, state: NSDictionary, activityType: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            reject("EUNSUPPORTED", "Live Activities need iOS 16.1 or later", nil)
+            return
+        }
+        do {
+            let activityAttributes = DashXDefaultActivityAttributes(
+                activityKey: activityKey,
+                attributes: try Self.jsonValues(attributes)
+            )
+            let contentState = DashXLiveActivityState(values: try Self.jsonValues(state))
+            let activity: Activity<DashXDefaultActivityAttributes>
+            if #available(iOS 16.2, *) {
+                activity = try Activity.request(
+                    attributes: activityAttributes,
+                    content: ActivityContent(state: contentState, staleDate: nil),
+                    pushType: .token
+                )
+            } else {
+                activity = try Activity.request(attributes: activityAttributes, contentState: contentState, pushType: .token)
+            }
+            DashXLiveActivities.track(activityKey: activityKey, activity: activity)
+            resolve(["activityKey": activityKey])
+        } catch {
+            reject("EUNSPECIFIED", error.localizedDescription, error)
+        }
+    }
+
+    /// Changes the activity on this device only; does nothing when none with the key is running.
+    @objc(updateLiveActivity:state:resolve:reject:)
+    func updateLiveActivity(_ activityKey: String, state: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            resolve(nil)
+            return
+        }
+        let contentState: DashXLiveActivityState
+        do {
+            contentState = DashXLiveActivityState(values: try Self.jsonValues(state))
+        } catch {
+            reject("EINVAL", "state must be a JSON object", error)
+            return
+        }
+        guard let activity = Self.runningActivity(activityKey) else {
+            resolve(nil)
+            return
+        }
+        Task {
+            if #available(iOS 16.2, *) {
+                await activity.update(ActivityContent(state: contentState, staleDate: nil))
+            } else {
+                await activity.update(using: contentState)
+            }
+            resolve(nil)
+        }
+    }
+
+    /// Ends the activity on this device only; does nothing when none with the key is running.
+    @objc(endLiveActivity:state:dismissPolicy:resolve:reject:)
+    func endLiveActivity(_ activityKey: String, state: Any?, dismissPolicy: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            resolve(nil)
+            return
+        }
+        var contentState: DashXLiveActivityState?
+        if let state = state as? NSDictionary {
+            do {
+                contentState = DashXLiveActivityState(values: try Self.jsonValues(state))
+            } catch {
+                reject("EINVAL", "state must be a JSON object", error)
+                return
+            }
+        }
+        guard let activity = Self.runningActivity(activityKey) else {
+            resolve(nil)
+            return
+        }
+        let policy = Self.dismissalPolicy(dismissPolicy as? NSDictionary)
+        Task {
+            if #available(iOS 16.2, *) {
+                let content = contentState.map { ActivityContent(state: $0, staleDate: nil) }
+                await activity.end(content, dismissalPolicy: policy)
+            } else {
+                await activity.end(using: contentState, dismissalPolicy: policy)
+            }
+            resolve(nil)
+        }
+    }
+
+    /// Promotion is Android's; iOS shows Live Activities on the Lock Screen without it.
+    @objc(canPostPromotedNotifications:reject:)
+    func canPostPromotedNotifications(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        resolve(false)
+    }
+
+    @objc(openPromotedNotificationSettings:reject:)
+    func openPromotedNotificationSettings(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        resolve(nil)
+    }
+
+    /// Checks first: `data(withJSONObject:)` raises an Objective-C exception, which Swift cannot
+    /// catch, for a value JSON cannot hold, such as the NaN the New Architecture passes through.
+    private static func jsonValues(_ dictionary: NSDictionary) throws -> [String: DashXAnyCodable] {
+        guard JSONSerialization.isValidJSONObject(dictionary) else {
+            throw NSError(
+                domain: "DashXReactNative",
+                code: 0,
+                userInfo: [NSLocalizedDescriptionKey: "The value holds something JSON cannot, such as NaN or Infinity"]
+            )
+        }
+        let data = try JSONSerialization.data(withJSONObject: dictionary)
+        return try JSONDecoder().decode([String: DashXAnyCodable].self, from: data)
+    }
+
+    @available(iOS 16.1, *)
+    private static func runningActivity(_ activityKey: String) -> Activity<DashXDefaultActivityAttributes>? {
+        Activity<DashXDefaultActivityAttributes>.activities.first { activity in
+            activity.attributes.activityKey == activityKey
+                && activity.activityState != .ended
+                && activity.activityState != .dismissed
+        }
+    }
+
+    @available(iOS 16.1, *)
+    private static func dismissalPolicy(_ policy: NSDictionary?) -> ActivityUIDismissalPolicy {
+        switch policy?["kind"] as? String {
+        case "IMMEDIATE":
+            return .immediate
+        case "AFTER_SECONDS":
+            guard let seconds = (policy?["afterSeconds"] as? NSNumber)?.doubleValue else { return .default }
+            return .after(Date().addingTimeInterval(seconds))
+        default:
+            return .default
+        }
     }
 }
