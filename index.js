@@ -70,6 +70,7 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Returns the key trimmed, as DashX stores it, so the card on the device carries the same one. */
 function requireActivityKey(method, activityKey) {
   const trimmed = typeof activityKey === 'string' ? activityKey.trim() : '';
   if (!trimmed || trimmed.length > MAX_ACTIVITY_KEY_LENGTH) {
@@ -77,6 +78,7 @@ function requireActivityKey(method, activityKey) {
       `DashX.${method}: activityKey must be a string of 1 to ${MAX_ACTIVITY_KEY_LENGTH} characters`
     );
   }
+  return trimmed;
 }
 
 function requireState(method, state) {
@@ -416,7 +418,7 @@ const DashX = {
   },
 
   startLiveActivity(activityKey, attributes, state, activityType) {
-    requireActivityKey('startLiveActivity', activityKey);
+    const key = requireActivityKey('startLiveActivity', activityKey);
     if (attributes != null && !isPlainObject(attributes)) {
       throw new Error('DashX.startLiveActivity: attributes must be an object');
     }
@@ -424,34 +426,43 @@ const DashX = {
       requireFiniteNumbers('startLiveActivity', 'attributes', attributes);
     }
     requireState('startLiveActivity', state);
+    let type = null;
     if (activityType != null) {
-      const trimmed =
-        typeof activityType === 'string' ? activityType.trim() : '';
-      if (!trimmed || trimmed.length > MAX_ACTIVITY_KEY_LENGTH) {
+      type = typeof activityType === 'string' ? activityType.trim() : '';
+      if (!type || type.length > MAX_ACTIVITY_KEY_LENGTH) {
         throw new Error(
           `DashX.startLiveActivity: activityType must be a string of 1 to ${MAX_ACTIVITY_KEY_LENGTH} characters`
         );
       }
     }
+    // Android shows no Live Update before configure() and reports nothing; iOS shows the card and
+    // reports it once configured.
+    if (Platform.OS === 'android' && !_configured) {
+      return Promise.reject(
+        new Error(
+          'DashX.startLiveActivity: call DashX.configure() first; Android shows no Live Update before it'
+        )
+      );
+    }
     return getNativeDashX().startLiveActivity(
-      activityKey,
+      key,
       attributes || {},
       state,
-      activityType ?? null
+      type
     );
   },
 
   updateLiveActivity(activityKey, state) {
-    requireActivityKey('updateLiveActivity', activityKey);
+    const key = requireActivityKey('updateLiveActivity', activityKey);
     requireState('updateLiveActivity', state);
-    return getNativeDashX().updateLiveActivity(activityKey, state);
+    return getNativeDashX().updateLiveActivity(key, state);
   },
 
   endLiveActivity(activityKey, state, dismissPolicy) {
-    requireActivityKey('endLiveActivity', activityKey);
+    const key = requireActivityKey('endLiveActivity', activityKey);
     if (state != null) requireState('endLiveActivity', state);
     return getNativeDashX().endLiveActivity(
-      activityKey,
+      key,
       state ?? null,
       dismissPolicy == null ? null : checkedDismissPolicy(dismissPolicy)
     );

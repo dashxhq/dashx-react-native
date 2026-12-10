@@ -340,6 +340,19 @@ class DashXReactNative: RCTEventEmitter {
                 attributes: try Self.jsonValues(attributes)
             )
             let contentState = DashXLiveActivityState(values: try Self.jsonValues(state))
+            // One card per key, as Android and DashX keep: a repeated start, as a retry makes, brings
+            // the running card to the new state. iOS keeps a running card's attributes.
+            if let running = Self.runningActivity(activityKey) {
+                Task {
+                    if #available(iOS 16.2, *) {
+                        await running.update(ActivityContent(state: contentState, staleDate: nil))
+                    } else {
+                        await running.update(using: contentState)
+                    }
+                    resolve(["activityKey": activityKey])
+                }
+                return
+            }
             let activity: Activity<DashXDefaultActivityAttributes>
             if #available(iOS 16.2, *) {
                 activity = try Activity.request(

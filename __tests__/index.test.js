@@ -1010,6 +1010,36 @@ describe('Live Activities', () => {
     ]);
   });
 
+  it('refuses an Android start before configure, which would show nothing', async () => {
+    const { Platform } = require('react-native');
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    let unconfigured;
+    jest.isolateModules(() => {
+      unconfigured = require('../index').default;
+    });
+    try {
+      await expect(
+        unconfigured.startLiveActivity('order_1', {}, state)
+      ).rejects.toThrow('call DashX.configure() first');
+      expect(mockNativeModule.startLiveActivity).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = os;
+    }
+  });
+
+  it('passes keys and types trimmed, as DashX stores them', () => {
+    DashX.startLiveActivity(' order_1 ', {}, state, ' Order ');
+    DashX.updateLiveActivity('order_1\n', state);
+    DashX.endLiveActivity('\torder_1', null);
+
+    const [started] = mockNativeModule.startLiveActivity.mock.calls;
+    expect([started[0], started[3]]).toEqual(['order_1', 'Order']);
+    const [updated] = mockNativeModule.updateLiveActivity.mock.calls;
+    const [ended] = mockNativeModule.endLiveActivity.mock.calls;
+    expect([updated[0], ended[0]]).toEqual(['order_1', 'order_1']);
+  });
+
   it('refuses a key or state DashX would refuse, before calling native', () => {
     for (const key of [undefined, '', '   ', 'k'.repeat(256), 42]) {
       expect(() => DashX.startLiveActivity(key, {}, state)).toThrow(
