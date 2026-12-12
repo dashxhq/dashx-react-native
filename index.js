@@ -62,7 +62,7 @@ function getEventEmitter() {
 
 // Mirrors DashX: keys are 1 to 255 characters once trimmed, and a dismissal delay is 1 to 14400
 // seconds (four hours, as long as iOS keeps an ended activity).
-const MAX_ACTIVITY_KEY_LENGTH = 255;
+const MAX_NOTIFICATION_KEY_LENGTH = 255;
 const MAX_DISMISS_AFTER_SECONDS = 14400;
 const DISMISS_POLICY_KINDS = ['DEFAULT', 'IMMEDIATE', 'AFTER_SECONDS'];
 
@@ -71,11 +71,12 @@ function isPlainObject(value) {
 }
 
 /** Returns the key trimmed, as DashX stores it, so the card on the device carries the same one. */
-function requireActivityKey(method, activityKey) {
-  const trimmed = typeof activityKey === 'string' ? activityKey.trim() : '';
-  if (!trimmed || trimmed.length > MAX_ACTIVITY_KEY_LENGTH) {
+function requireNotificationKey(method, notificationKey) {
+  const trimmed =
+    typeof notificationKey === 'string' ? notificationKey.trim() : '';
+  if (!trimmed || trimmed.length > MAX_NOTIFICATION_KEY_LENGTH) {
     throw new Error(
-      `DashX.${method}: activityKey must be a string of 1 to ${MAX_ACTIVITY_KEY_LENGTH} characters`
+      `DashX.${method}: notificationKey must be a string of 1 to ${MAX_NOTIFICATION_KEY_LENGTH} characters`
     );
   }
   return trimmed;
@@ -106,7 +107,7 @@ function checkedDismissPolicy(dismissPolicy) {
   const kind = isPlainObject(dismissPolicy) ? dismissPolicy.kind : undefined;
   if (!DISMISS_POLICY_KINDS.includes(kind)) {
     throw new Error(
-      `DashX.endLiveActivity: dismissPolicy.kind must be one of ${DISMISS_POLICY_KINDS.join(
+      `DashX.endLiveNotification: dismissPolicy.kind must be one of ${DISMISS_POLICY_KINDS.join(
         ', '
       )}`
     );
@@ -119,14 +120,14 @@ function checkedDismissPolicy(dismissPolicy) {
       afterSeconds > MAX_DISMISS_AFTER_SECONDS
     ) {
       throw new Error(
-        `DashX.endLiveActivity: dismissPolicy.afterSeconds must be a whole number from 1 to ${MAX_DISMISS_AFTER_SECONDS}`
+        `DashX.endLiveNotification: dismissPolicy.afterSeconds must be a whole number from 1 to ${MAX_DISMISS_AFTER_SECONDS}`
       );
     }
     return { kind, afterSeconds };
   }
   if (afterSeconds != null) {
     throw new Error(
-      'DashX.endLiveActivity: dismissPolicy.afterSeconds applies only to AFTER_SECONDS'
+      'DashX.endLiveNotification: dismissPolicy.afterSeconds applies only to AFTER_SECONDS'
     );
   }
   return { kind };
@@ -413,38 +414,44 @@ const DashX = {
     return getNativeDashX().getNotificationPermissionStatus();
   },
 
-  setupLiveActivities() {
-    return getNativeDashX().setupLiveActivities();
+  setupLiveNotifications() {
+    return getNativeDashX().setupLiveNotifications();
   },
 
-  startLiveActivity(activityKey, attributes, state, activityType) {
-    const key = requireActivityKey('startLiveActivity', activityKey);
+  startLiveNotification(notificationKey, attributes, state, notificationType) {
+    const key = requireNotificationKey(
+      'startLiveNotification',
+      notificationKey
+    );
     if (attributes != null && !isPlainObject(attributes)) {
-      throw new Error('DashX.startLiveActivity: attributes must be an object');
+      throw new Error(
+        'DashX.startLiveNotification: attributes must be an object'
+      );
     }
     if (attributes != null) {
-      requireFiniteNumbers('startLiveActivity', 'attributes', attributes);
+      requireFiniteNumbers('startLiveNotification', 'attributes', attributes);
     }
-    requireState('startLiveActivity', state);
+    requireState('startLiveNotification', state);
     let type = null;
-    if (activityType != null) {
-      type = typeof activityType === 'string' ? activityType.trim() : '';
-      if (!type || type.length > MAX_ACTIVITY_KEY_LENGTH) {
+    if (notificationType != null) {
+      type =
+        typeof notificationType === 'string' ? notificationType.trim() : '';
+      if (!type || type.length > MAX_NOTIFICATION_KEY_LENGTH) {
         throw new Error(
-          `DashX.startLiveActivity: activityType must be a string of 1 to ${MAX_ACTIVITY_KEY_LENGTH} characters`
+          `DashX.startLiveNotification: notificationType must be a string of 1 to ${MAX_NOTIFICATION_KEY_LENGTH} characters`
         );
       }
     }
-    // Android shows no Live Update before configure() and reports nothing; iOS shows the card and
+    // Android shows no Live Notification before configure() and reports nothing; iOS shows the card and
     // reports it once configured.
     if (Platform.OS === 'android' && !_configured) {
       return Promise.reject(
         new Error(
-          'DashX.startLiveActivity: call DashX.configure() first; Android shows no Live Update before it'
+          'DashX.startLiveNotification: call DashX.configure() first; Android shows no Live Notification before it'
         )
       );
     }
-    return getNativeDashX().startLiveActivity(
+    return getNativeDashX().startLiveNotification(
       key,
       attributes || {},
       state,
@@ -452,16 +459,19 @@ const DashX = {
     );
   },
 
-  updateLiveActivity(activityKey, state) {
-    const key = requireActivityKey('updateLiveActivity', activityKey);
-    requireState('updateLiveActivity', state);
-    return getNativeDashX().updateLiveActivity(key, state);
+  updateLiveNotification(notificationKey, state) {
+    const key = requireNotificationKey(
+      'updateLiveNotification',
+      notificationKey
+    );
+    requireState('updateLiveNotification', state);
+    return getNativeDashX().updateLiveNotification(key, state);
   },
 
-  endLiveActivity(activityKey, state, dismissPolicy) {
-    const key = requireActivityKey('endLiveActivity', activityKey);
-    if (state != null) requireState('endLiveActivity', state);
-    return getNativeDashX().endLiveActivity(
+  endLiveNotification(notificationKey, state, dismissPolicy) {
+    const key = requireNotificationKey('endLiveNotification', notificationKey);
+    if (state != null) requireState('endLiveNotification', state);
+    return getNativeDashX().endLiveNotification(
       key,
       state ?? null,
       dismissPolicy == null ? null : checkedDismissPolicy(dismissPolicy)

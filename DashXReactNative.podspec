@@ -25,7 +25,7 @@ Pod::Spec.new do |s|
   # For local development:
   #   pod 'DashX', :path => '../dashx-ios'
   #
-  # Floor of 1.9.0: DashXLiveActivities and DashX/WidgetAttributes.
+  # Floor of 1.9.0: DashXLiveNotifications and DashX/WidgetAttributes.
   s.dependency "DashX/SDK", ">= 1.9.0"
 
   # DashXDefaultActivityAttributes, which the bridge starts activities with. The app's widget

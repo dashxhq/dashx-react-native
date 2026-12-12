@@ -84,25 +84,25 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
     override fun setNotificationClickListenerReady(ready: Boolean) =
         impl.setNotificationClickListenerReady(ready)
 
-    override fun setupLiveActivities(promise: Promise) = impl.setupLiveActivities(promise)
+    override fun setupLiveNotifications(promise: Promise) = impl.setupLiveNotifications(promise)
 
-    override fun startLiveActivity(
-        activityKey: String,
+    override fun startLiveNotification(
+        notificationKey: String,
         attributes: ReadableMap,
         state: ReadableMap,
-        activityType: String?,
+        notificationType: String?,
         promise: Promise
-    ) = impl.startLiveActivity(activityKey, attributes, state, activityType, promise)
+    ) = impl.startLiveNotification(notificationKey, attributes, state, notificationType, promise)
 
-    override fun updateLiveActivity(activityKey: String, state: ReadableMap, promise: Promise) =
-        impl.updateLiveActivity(activityKey, state, promise)
+    override fun updateLiveNotification(notificationKey: String, state: ReadableMap, promise: Promise) =
+        impl.updateLiveNotification(notificationKey, state, promise)
 
-    override fun endLiveActivity(
-        activityKey: String,
+    override fun endLiveNotification(
+        notificationKey: String,
         state: ReadableMap?,
         dismissPolicy: ReadableMap?,
         promise: Promise
-    ) = impl.endLiveActivity(activityKey, state, dismissPolicy, promise)
+    ) = impl.endLiveNotification(notificationKey, state, dismissPolicy, promise)
 
     override fun canPostPromotedNotifications(promise: Promise) = impl.canPostPromotedNotifications(promise)
 

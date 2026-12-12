@@ -108,24 +108,24 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
         impl.setNotificationClickListenerReady(ready)
 
     @ReactMethod
-    fun setupLiveActivities(promise: Promise) = impl.setupLiveActivities(promise)
+    fun setupLiveNotifications(promise: Promise) = impl.setupLiveNotifications(promise)
 
     @ReactMethod
-    fun startLiveActivity(
-        activityKey: String,
+    fun startLiveNotification(
+        notificationKey: String,
         attributes: ReadableMap?,
         state: ReadableMap,
-        activityType: String?,
+        notificationType: String?,
         promise: Promise
-    ) = impl.startLiveActivity(activityKey, attributes, state, activityType, promise)
+    ) = impl.startLiveNotification(notificationKey, attributes, state, notificationType, promise)
 
     @ReactMethod
-    fun updateLiveActivity(activityKey: String, state: ReadableMap, promise: Promise) =
-        impl.updateLiveActivity(activityKey, state, promise)
+    fun updateLiveNotification(notificationKey: String, state: ReadableMap, promise: Promise) =
+        impl.updateLiveNotification(notificationKey, state, promise)
 
     @ReactMethod
-    fun endLiveActivity(activityKey: String, state: ReadableMap?, dismissPolicy: ReadableMap?, promise: Promise) =
-        impl.endLiveActivity(activityKey, state, dismissPolicy, promise)
+    fun endLiveNotification(notificationKey: String, state: ReadableMap?, dismissPolicy: ReadableMap?, promise: Promise) =
+        impl.endLiveNotification(notificationKey, state, dismissPolicy, promise)
 
     @ReactMethod
     fun canPostPromotedNotifications(promise: Promise) = impl.canPostPromotedNotifications(promise)

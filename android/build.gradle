@@ -109,7 +109,7 @@ dependencies {
     // Ensure Firebase Messaging types are available for FCM service subclass
     implementation 'com.google.firebase:firebase-messaging-ktx:23.1.2'
 
-    // Floor of 1.9.0: Live Updates.
+    // Floor of 1.9.0: Live Notifications.
     implementation "com.dashx:dashx-android:1.9.0"
 
     // Unit tests for `util/Utils.kt` — JVM-only, no Robolectric. The RN

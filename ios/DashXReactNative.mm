@@ -67,13 +67,13 @@ RCT_EXTERN_METHOD(getNotificationPermissionStatus:(RCTPromiseResolveBlock)resolv
 
 RCT_EXTERN_METHOD(setNotificationClickListenerReady:(BOOL)ready);
 
-RCT_EXTERN_METHOD(setupLiveActivities:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+RCT_EXTERN_METHOD(setupLiveNotifications:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
-RCT_EXTERN_METHOD(startLiveActivity:(NSString *)activityKey attributes:(NSDictionary *)attributes state:(NSDictionary *)state activityType:(id _Nullable)activityType resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+RCT_EXTERN_METHOD(startLiveNotification:(NSString *)notificationKey attributes:(NSDictionary *)attributes state:(NSDictionary *)state notificationType:(id _Nullable)notificationType resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
-RCT_EXTERN_METHOD(updateLiveActivity:(NSString *)activityKey state:(NSDictionary *)state resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+RCT_EXTERN_METHOD(updateLiveNotification:(NSString *)notificationKey state:(NSDictionary *)state resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
-RCT_EXTERN_METHOD(endLiveActivity:(NSString *)activityKey state:(id _Nullable)state dismissPolicy:(id _Nullable)dismissPolicy resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+RCT_EXTERN_METHOD(endLiveNotification:(NSString *)notificationKey state:(id _Nullable)state dismissPolicy:(id _Nullable)dismissPolicy resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
 RCT_EXTERN_METHOD(canPostPromotedNotifications:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 

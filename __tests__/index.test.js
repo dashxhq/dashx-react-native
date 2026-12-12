@@ -24,10 +24,10 @@ const mockNativeModule = {
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
   setNotificationClickListenerReady: jest.fn(),
-  setupLiveActivities: jest.fn(),
-  startLiveActivity: jest.fn(),
-  updateLiveActivity: jest.fn(),
-  endLiveActivity: jest.fn(),
+  setupLiveNotifications: jest.fn(),
+  startLiveNotification: jest.fn(),
+  updateLiveNotification: jest.fn(),
+  endLiveNotification: jest.fn(),
   canPostPromotedNotifications: jest.fn(),
   openPromotedNotificationSettings: jest.fn(),
   addListener: jest.fn(),
@@ -997,14 +997,19 @@ describe('trackNavigation', () => {
   });
 });
 
-// --- Live Activities ---
-describe('Live Activities', () => {
+// --- Live Notifications ---
+describe('Live Notifications', () => {
   const state = { title: 'Preparing', progress: { current: 25, total: 100 } };
 
   it('passes a start to native, with missing optional arguments as null', () => {
-    DashX.startLiveActivity('order_1', { orderNumber: '#1' }, state, 'Order');
-    DashX.startLiveActivity('order_2', null, state);
-    expect(mockNativeModule.startLiveActivity.mock.calls).toEqual([
+    DashX.startLiveNotification(
+      'order_1',
+      { orderNumber: '#1' },
+      state,
+      'Order'
+    );
+    DashX.startLiveNotification('order_2', null, state);
+    expect(mockNativeModule.startLiveNotification.mock.calls).toEqual([
       ['order_1', { orderNumber: '#1' }, state, 'Order'],
       ['order_2', {}, state, null],
     ]);
@@ -1020,68 +1025,72 @@ describe('Live Activities', () => {
     });
     try {
       await expect(
-        unconfigured.startLiveActivity('order_1', {}, state)
+        unconfigured.startLiveNotification('order_1', {}, state)
       ).rejects.toThrow('call DashX.configure() first');
-      expect(mockNativeModule.startLiveActivity).not.toHaveBeenCalled();
+      expect(mockNativeModule.startLiveNotification).not.toHaveBeenCalled();
     } finally {
       Platform.OS = os;
     }
   });
 
   it('passes keys and types trimmed, as DashX stores them', () => {
-    DashX.startLiveActivity(' order_1 ', {}, state, ' Order ');
-    DashX.updateLiveActivity('order_1\n', state);
-    DashX.endLiveActivity('\torder_1', null);
+    DashX.startLiveNotification(' order_1 ', {}, state, ' Order ');
+    DashX.updateLiveNotification('order_1\n', state);
+    DashX.endLiveNotification('\torder_1', null);
 
-    const [started] = mockNativeModule.startLiveActivity.mock.calls;
+    const [started] = mockNativeModule.startLiveNotification.mock.calls;
     expect([started[0], started[3]]).toEqual(['order_1', 'Order']);
-    const [updated] = mockNativeModule.updateLiveActivity.mock.calls;
-    const [ended] = mockNativeModule.endLiveActivity.mock.calls;
+    const [updated] = mockNativeModule.updateLiveNotification.mock.calls;
+    const [ended] = mockNativeModule.endLiveNotification.mock.calls;
     expect([updated[0], ended[0]]).toEqual(['order_1', 'order_1']);
   });
 
   it('refuses a key or state DashX would refuse, before calling native', () => {
     for (const key of [undefined, '', '   ', 'k'.repeat(256), 42]) {
-      expect(() => DashX.startLiveActivity(key, {}, state)).toThrow(
-        'activityKey must be a string of 1 to 255 characters'
+      expect(() => DashX.startLiveNotification(key, {}, state)).toThrow(
+        'notificationKey must be a string of 1 to 255 characters'
       );
     }
-    expect(() => DashX.startLiveActivity('order_1', [], state)).toThrow(
+    expect(() => DashX.startLiveNotification('order_1', [], state)).toThrow(
       'attributes must be an object'
     );
     for (const bad of [null, [], 'title']) {
-      expect(() => DashX.updateLiveActivity('order_1', bad)).toThrow(
+      expect(() => DashX.updateLiveNotification('order_1', bad)).toThrow(
         'state must be an object'
       );
     }
     for (const type of [7, '', '  ', 't'.repeat(256)]) {
-      expect(() => DashX.startLiveActivity('order_1', {}, state, type)).toThrow(
-        'activityType must be a string of 1 to 255 characters'
-      );
+      expect(() =>
+        DashX.startLiveNotification('order_1', {}, state, type)
+      ).toThrow('notificationType must be a string of 1 to 255 characters');
     }
     for (const bad of [NaN, Infinity, -Infinity]) {
       expect(() =>
-        DashX.startLiveActivity('order_1', {}, { progress: { current: bad } })
+        DashX.startLiveNotification(
+          'order_1',
+          {},
+          { progress: { current: bad } }
+        )
       ).toThrow('state.progress.current must hold only finite numbers');
       expect(() =>
-        DashX.startLiveActivity('order_1', { points: [1, bad] }, state)
+        DashX.startLiveNotification('order_1', { points: [1, bad] }, state)
       ).toThrow('attributes.points.1 must hold only finite numbers');
-      expect(() => DashX.endLiveActivity('order_1', { eta: bad })).toThrow(
+      expect(() => DashX.endLiveNotification('order_1', { eta: bad })).toThrow(
         'state.eta must hold only finite numbers'
       );
     }
-    expect(mockNativeModule.startLiveActivity).not.toHaveBeenCalled();
-    expect(mockNativeModule.updateLiveActivity).not.toHaveBeenCalled();
+    expect(mockNativeModule.startLiveNotification).not.toHaveBeenCalled();
+    expect(mockNativeModule.updateLiveNotification).not.toHaveBeenCalled();
   });
 
   it('accepts every dismiss policy DashX accepts and nothing else', () => {
-    DashX.endLiveActivity('order_1');
-    DashX.endLiveActivity('order_1', state, { kind: 'IMMEDIATE' });
-    DashX.endLiveActivity('order_1', null, {
+    DashX.endLiveNotification('order_1');
+    DashX.endLiveNotification('order_1', state, { kind: 'IMMEDIATE' });
+    DashX.endLiveNotification('order_1', null, {
       kind: 'AFTER_SECONDS',
       afterSeconds: 14400,
     });
-    expect(mockNativeModule.endLiveActivity.mock.calls).toEqual([
+    expect(mockNativeModule.endLiveNotification.mock.calls).toEqual([
       ['order_1', null, null],
       ['order_1', state, { kind: 'IMMEDIATE' }],
       ['order_1', null, { kind: 'AFTER_SECONDS', afterSeconds: 14400 }],
@@ -1108,11 +1117,11 @@ describe('Live Activities', () => {
       ],
     ];
     for (const [policy, message] of refused) {
-      expect(() => DashX.endLiveActivity('order_1', null, policy)).toThrow(
+      expect(() => DashX.endLiveNotification('order_1', null, policy)).toThrow(
         message
       );
     }
-    expect(mockNativeModule.endLiveActivity).toHaveBeenCalledTimes(3);
+    expect(mockNativeModule.endLiveNotification).toHaveBeenCalledTimes(3);
   });
 
   it('answers promotion questions natively on Android only', async () => {
