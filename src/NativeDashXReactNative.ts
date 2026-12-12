@@ -40,6 +40,22 @@ export interface Spec extends TurboModule {
 
   setNotificationClickListenerReady(ready: boolean): void;
 
+  setupLiveNotifications(): Promise<void>;
+  startLiveNotification(
+    notificationKey: string,
+    attributes: Object,
+    state: Object,
+    notificationType: string | null
+  ): Promise<Object>;
+  updateLiveNotification(notificationKey: string, state: Object): Promise<void>;
+  endLiveNotification(
+    notificationKey: string,
+    state: Object | null,
+    dismissPolicy: Object | null
+  ): Promise<void>;
+  canPostPromotedNotifications(): Promise<boolean>;
+  openPromotedNotificationSettings(): Promise<void>;
+
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 }

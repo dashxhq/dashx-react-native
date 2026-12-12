@@ -2,6 +2,35 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Required upgrade steps
+
+1. **Bump the dashx-ios pod tag to 1.9.0 in your `ios/Podfile`**. `pod install` refuses the upgrade otherwise, because the podspec floor is now `>= 1.9.0`:
+
+   ```ruby
+   pod 'DashX/SDK', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.9.0'
+   ```
+
+2. **For Live Notifications, add `DashX/WidgetAttributes` to your widget extension target** and render `DashXDefaultActivityAttributes` there. ActivityKit matches attributes across the app and the extension by module and type name, so both must link this one module; the app gets it through this package.
+
+   ```ruby
+   target 'YourWidgetExtension' do
+     pod 'DashX/WidgetAttributes', :git => 'https://github.com/dashxhq/dashx-ios.git', :tag => '1.9.0'
+   end
+   ```
+
+### Added
+
+- **Live Notifications (iOS 16.1+ and Android).**
+  - `DashX.setupLiveNotifications()` connects iOS Live Notifications to DashX: it reports their push tokens and, on iOS 17.2+, lets DashX start them by push. Android needs no setup.
+  - `DashX.startLiveNotification(notificationKey, attributes, state, notificationType?)` starts one on the device and records it in DashX for the identified user, so the server can update and end it. iOS starts `DashXDefaultActivityAttributes`; `notificationType` applies on Android. Keys and types are trimmed, as DashX stores them, and a start for a key already running on iOS brings that card to the new state instead of adding a second. On Android a start before `configure()` is rejected, as it would show nothing.
+  - `DashX.updateLiveNotification(notificationKey, state)` and `DashX.endLiveNotification(notificationKey, state?, dismissPolicy?)` change the notification on the device only. They do nothing when no notification with the key is running.
+  - `DashX.canPostPromotedNotifications()` and `DashX.openPromotedNotificationSettings()` cover Android 16's promoted Live Notifications. On iOS they resolve `false` and do nothing.
+  - The key, state and dismiss policy are checked as DashX checks them, before the native call: a key of 1 to 255 characters, a state object, and `afterSeconds` from 1 to 14400 only with `AFTER_SECONDS`.
+- A Live Notification tap on Android reaches `onNotificationClicked` like any DashX notification, with the notification key as the payload's id and its `deepLinkUrl` as the url.
+- The module depends on dashx-android 1.9.0 (was 1.8.1), which adds Live Notifications.
+
 ## [1.7.1] - 2026-12-08
 
 ### Required upgrade steps

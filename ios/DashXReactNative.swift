@@ -1,5 +1,9 @@
 import Foundation
 import DashX
+import DashXWidgetAttributes
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 
 @objc(DashXReactNative)
 class DashXReactNative: RCTEventEmitter {
@@ -310,5 +314,166 @@ class DashXReactNative: RCTEventEmitter {
     @objc(setNotificationClickListenerReady:)
     func setNotificationClickListenerReady(_ ready: Bool) {
         DashXEventEmitter.instance.setNotificationClickListenerReady(ready, for: self)
+    }
+
+    // MARK: - Live Notifications
+
+    @objc(setupLiveNotifications:reject:)
+    func setupLiveNotifications(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        if #available(iOS 16.1, *) {
+            DashXLiveNotifications.register(DashXDefaultActivityAttributes.self, notificationKey: \.notificationKey)
+        }
+        resolve(nil)
+    }
+
+    /// Activities started here use `DashXDefaultActivityAttributes`, the type the app's widget
+    /// renders and DashX starts by push, so `notificationType` applies on Android only.
+    @objc(startLiveNotification:attributes:state:notificationType:resolve:reject:)
+    func startLiveNotification(_ notificationKey: String, attributes: NSDictionary, state: NSDictionary, notificationType: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            reject("EUNSUPPORTED", "Live Notifications need iOS 16.1 or later", nil)
+            return
+        }
+        do {
+            let activityAttributes = DashXDefaultActivityAttributes(
+                notificationKey: notificationKey,
+                attributes: try Self.jsonValues(attributes)
+            )
+            let contentState = DashXLiveNotificationState(values: try Self.jsonValues(state))
+            // One card per key, as Android and DashX keep: a repeated start, as a retry makes, brings
+            // the running card to the new state. iOS keeps a running card's attributes.
+            if let running = Self.runningActivity(notificationKey) {
+                Task {
+                    if #available(iOS 16.2, *) {
+                        await running.update(ActivityContent(state: contentState, staleDate: nil))
+                    } else {
+                        await running.update(using: contentState)
+                    }
+                    resolve(["notificationKey": notificationKey])
+                }
+                return
+            }
+            let activity: Activity<DashXDefaultActivityAttributes>
+            if #available(iOS 16.2, *) {
+                activity = try Activity.request(
+                    attributes: activityAttributes,
+                    content: ActivityContent(state: contentState, staleDate: nil),
+                    pushType: .token
+                )
+            } else {
+                activity = try Activity.request(attributes: activityAttributes, contentState: contentState, pushType: .token)
+            }
+            DashXLiveNotifications.track(notificationKey: notificationKey, activity: activity)
+            resolve(["notificationKey": notificationKey])
+        } catch {
+            reject("EUNSPECIFIED", error.localizedDescription, error)
+        }
+    }
+
+    /// Changes the activity on this device only; does nothing when none with the key is running.
+    @objc(updateLiveNotification:state:resolve:reject:)
+    func updateLiveNotification(_ notificationKey: String, state: NSDictionary, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            resolve(nil)
+            return
+        }
+        let contentState: DashXLiveNotificationState
+        do {
+            contentState = DashXLiveNotificationState(values: try Self.jsonValues(state))
+        } catch {
+            reject("EINVAL", "state must be a JSON object", error)
+            return
+        }
+        guard let activity = Self.runningActivity(notificationKey) else {
+            resolve(nil)
+            return
+        }
+        Task {
+            if #available(iOS 16.2, *) {
+                await activity.update(ActivityContent(state: contentState, staleDate: nil))
+            } else {
+                await activity.update(using: contentState)
+            }
+            resolve(nil)
+        }
+    }
+
+    /// Ends the activity on this device only; does nothing when none with the key is running.
+    @objc(endLiveNotification:state:dismissPolicy:resolve:reject:)
+    func endLiveNotification(_ notificationKey: String, state: Any?, dismissPolicy: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            resolve(nil)
+            return
+        }
+        var contentState: DashXLiveNotificationState?
+        if let state = state as? NSDictionary {
+            do {
+                contentState = DashXLiveNotificationState(values: try Self.jsonValues(state))
+            } catch {
+                reject("EINVAL", "state must be a JSON object", error)
+                return
+            }
+        }
+        guard let activity = Self.runningActivity(notificationKey) else {
+            resolve(nil)
+            return
+        }
+        let policy = Self.dismissalPolicy(dismissPolicy as? NSDictionary)
+        Task {
+            if #available(iOS 16.2, *) {
+                let content = contentState.map { ActivityContent(state: $0, staleDate: nil) }
+                await activity.end(content, dismissalPolicy: policy)
+            } else {
+                await activity.end(using: contentState, dismissalPolicy: policy)
+            }
+            resolve(nil)
+        }
+    }
+
+    /// Promotion is Android's; iOS shows Live Notifications on the Lock Screen without it.
+    @objc(canPostPromotedNotifications:reject:)
+    func canPostPromotedNotifications(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        resolve(false)
+    }
+
+    @objc(openPromotedNotificationSettings:reject:)
+    func openPromotedNotificationSettings(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        resolve(nil)
+    }
+
+    /// Checks first: `data(withJSONObject:)` raises an Objective-C exception, which Swift cannot
+    /// catch, for a value JSON cannot hold, such as the NaN the New Architecture passes through.
+    private static func jsonValues(_ dictionary: NSDictionary) throws -> [String: DashXAnyCodable] {
+        guard JSONSerialization.isValidJSONObject(dictionary) else {
+            throw NSError(
+                domain: "DashXReactNative",
+                code: 0,
+                userInfo: [NSLocalizedDescriptionKey: "The value holds something JSON cannot, such as NaN or Infinity"]
+            )
+        }
+        let data = try JSONSerialization.data(withJSONObject: dictionary)
+        return try JSONDecoder().decode([String: DashXAnyCodable].self, from: data)
+    }
+
+    @available(iOS 16.1, *)
+    private static func runningActivity(_ notificationKey: String) -> Activity<DashXDefaultActivityAttributes>? {
+        Activity<DashXDefaultActivityAttributes>.activities.first { activity in
+            activity.attributes.notificationKey == notificationKey
+                && activity.activityState != .ended
+                && activity.activityState != .dismissed
+        }
+    }
+
+    @available(iOS 16.1, *)
+    private static func dismissalPolicy(_ policy: NSDictionary?) -> ActivityUIDismissalPolicy {
+        switch policy?["kind"] as? String {
+        case "IMMEDIATE":
+            return .immediate
+        case "AFTER_SECONDS":
+            guard let seconds = (policy?["afterSeconds"] as? NSNumber)?.doubleValue else { return .default }
+            return .after(Date().addingTimeInterval(seconds))
+        default:
+            return .default
+        }
     }
 }

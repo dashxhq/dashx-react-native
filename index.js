@@ -60,6 +60,79 @@ function getEventEmitter() {
   return _eventEmitter;
 }
 
+// Mirrors DashX: keys are 1 to 255 characters once trimmed, and a dismissal delay is 1 to 14400
+// seconds (four hours, as long as iOS keeps an ended activity).
+const MAX_NOTIFICATION_KEY_LENGTH = 255;
+const MAX_DISMISS_AFTER_SECONDS = 14400;
+const DISMISS_POLICY_KINDS = ['DEFAULT', 'IMMEDIATE', 'AFTER_SECONDS'];
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Returns the key trimmed, as DashX stores it, so the card on the device carries the same one. */
+function requireNotificationKey(method, notificationKey) {
+  const trimmed =
+    typeof notificationKey === 'string' ? notificationKey.trim() : '';
+  if (!trimmed || trimmed.length > MAX_NOTIFICATION_KEY_LENGTH) {
+    throw new Error(
+      `DashX.${method}: notificationKey must be a string of 1 to ${MAX_NOTIFICATION_KEY_LENGTH} characters`
+    );
+  }
+  return trimmed;
+}
+
+function requireState(method, state) {
+  if (!isPlainObject(state)) {
+    throw new Error(`DashX.${method}: state must be an object`);
+  }
+  requireFiniteNumbers(method, 'state', state);
+}
+
+// NaN and Infinity have no JSON form: iOS cannot serialize them and DashX cannot store them.
+function requireFiniteNumbers(method, name, value) {
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(
+      `DashX.${method}: ${name} must hold only finite numbers, not ${value}`
+    );
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, nested] of Object.entries(value)) {
+      requireFiniteNumbers(method, `${name}.${key}`, nested);
+    }
+  }
+}
+
+function checkedDismissPolicy(dismissPolicy) {
+  const kind = isPlainObject(dismissPolicy) ? dismissPolicy.kind : undefined;
+  if (!DISMISS_POLICY_KINDS.includes(kind)) {
+    throw new Error(
+      `DashX.endLiveNotification: dismissPolicy.kind must be one of ${DISMISS_POLICY_KINDS.join(
+        ', '
+      )}`
+    );
+  }
+  const { afterSeconds } = dismissPolicy;
+  if (kind === 'AFTER_SECONDS') {
+    if (
+      !Number.isInteger(afterSeconds) ||
+      afterSeconds < 1 ||
+      afterSeconds > MAX_DISMISS_AFTER_SECONDS
+    ) {
+      throw new Error(
+        `DashX.endLiveNotification: dismissPolicy.afterSeconds must be a whole number from 1 to ${MAX_DISMISS_AFTER_SECONDS}`
+      );
+    }
+    return { kind, afterSeconds };
+  }
+  if (afterSeconds != null) {
+    throw new Error(
+      'DashX.endLiveNotification: dismissPolicy.afterSeconds applies only to AFTER_SECONDS'
+    );
+  }
+  return { kind };
+}
+
 const DashX = {
   configure(options) {
     if (!options || typeof options !== 'object') {
@@ -339,6 +412,80 @@ const DashX = {
 
   getNotificationPermissionStatus() {
     return getNativeDashX().getNotificationPermissionStatus();
+  },
+
+  setupLiveNotifications() {
+    return getNativeDashX().setupLiveNotifications();
+  },
+
+  startLiveNotification(notificationKey, attributes, state, notificationType) {
+    const key = requireNotificationKey(
+      'startLiveNotification',
+      notificationKey
+    );
+    if (attributes != null && !isPlainObject(attributes)) {
+      throw new Error(
+        'DashX.startLiveNotification: attributes must be an object'
+      );
+    }
+    if (attributes != null) {
+      requireFiniteNumbers('startLiveNotification', 'attributes', attributes);
+    }
+    requireState('startLiveNotification', state);
+    let type = null;
+    if (notificationType != null) {
+      type =
+        typeof notificationType === 'string' ? notificationType.trim() : '';
+      if (!type || type.length > MAX_NOTIFICATION_KEY_LENGTH) {
+        throw new Error(
+          `DashX.startLiveNotification: notificationType must be a string of 1 to ${MAX_NOTIFICATION_KEY_LENGTH} characters`
+        );
+      }
+    }
+    // Android shows no Live Notification before configure() and reports nothing; iOS shows the card and
+    // reports it once configured.
+    if (Platform.OS === 'android' && !_configured) {
+      return Promise.reject(
+        new Error(
+          'DashX.startLiveNotification: call DashX.configure() first; Android shows no Live Notification before it'
+        )
+      );
+    }
+    return getNativeDashX().startLiveNotification(
+      key,
+      attributes || {},
+      state,
+      type
+    );
+  },
+
+  updateLiveNotification(notificationKey, state) {
+    const key = requireNotificationKey(
+      'updateLiveNotification',
+      notificationKey
+    );
+    requireState('updateLiveNotification', state);
+    return getNativeDashX().updateLiveNotification(key, state);
+  },
+
+  endLiveNotification(notificationKey, state, dismissPolicy) {
+    const key = requireNotificationKey('endLiveNotification', notificationKey);
+    if (state != null) requireState('endLiveNotification', state);
+    return getNativeDashX().endLiveNotification(
+      key,
+      state ?? null,
+      dismissPolicy == null ? null : checkedDismissPolicy(dismissPolicy)
+    );
+  },
+
+  canPostPromotedNotifications() {
+    if (Platform.OS !== 'android') return Promise.resolve(false);
+    return getNativeDashX().canPostPromotedNotifications();
+  },
+
+  openPromotedNotificationSettings() {
+    if (Platform.OS !== 'android') return Promise.resolve();
+    return getNativeDashX().openPromotedNotificationSettings();
   },
 
   onLinkReceived(callback) {

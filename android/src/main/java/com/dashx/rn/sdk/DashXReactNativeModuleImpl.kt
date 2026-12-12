@@ -17,6 +17,7 @@ import com.dashx.android.DashXActivityLifecycleCallbacks
 import com.dashx.android.DashXLog
 import com.dashx.android.DashXLog.LogLevel
 import com.dashx.android.data.Asset
+import com.dashx.android.push.DashXLiveNotificationDismissPolicy
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
@@ -465,9 +466,59 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
         }
     }
 
+    /** Live Notifications need no setup on Android: DashX pushes them to the device's push contact. */
+    fun setupLiveNotifications(promise: Promise) {
+        promise.resolve(null)
+    }
+
+    fun startLiveNotification(
+        notificationKey: String,
+        attributes: ReadableMap?,
+        state: ReadableMap,
+        notificationType: String?,
+        promise: Promise
+    ) {
+        val stateJson = convertMapToJson(state) ?: JsonObject(emptyMap())
+        DashX.startLiveNotification(notificationKey, notificationType ?: DEFAULT_NOTIFICATION_TYPE, stateJson, convertMapToJson(attributes))
+        promise.resolve(WritableFactory.createMap().apply { putString("notificationKey", notificationKey) })
+    }
+
+    fun updateLiveNotification(notificationKey: String, state: ReadableMap, promise: Promise) {
+        DashX.updateLiveNotification(notificationKey, convertMapToJson(state) ?: JsonObject(emptyMap()))
+        promise.resolve(null)
+    }
+
+    fun endLiveNotification(notificationKey: String, state: ReadableMap?, dismissPolicy: ReadableMap?, promise: Promise) {
+        DashX.endLiveNotification(notificationKey, convertMapToJson(state), dismissPolicy(dismissPolicy))
+        promise.resolve(null)
+    }
+
+    fun canPostPromotedNotifications(promise: Promise) {
+        promise.resolve(DashX.canPostPromotedNotifications())
+    }
+
+    fun openPromotedNotificationSettings(promise: Promise) {
+        DashX.openPromotedNotificationSettings(reactContext.currentActivity ?: reactContext)
+        promise.resolve(null)
+    }
+
     companion object {
         const val NAME = "DashXReactNative"
         private const val E_UNSPECIFIED = "EUNSPECIFIED"
+
+        /** The type DashX starts notifications with by default, rendered by `DashXDefaultActivityAttributes` on iOS. */
+        private const val DEFAULT_NOTIFICATION_TYPE = "DashXDefaultActivityAttributes"
+
+        internal fun dismissPolicy(policy: ReadableMap?): DashXLiveNotificationDismissPolicy {
+            val kind = policy?.getStringIfPresent("kind")
+            return when (kind) {
+                "IMMEDIATE" -> DashXLiveNotificationDismissPolicy.IMMEDIATE
+                "AFTER_SECONDS" -> policy?.getIntIfPresent("afterSeconds")
+                    ?.let { DashXLiveNotificationDismissPolicy.afterSeconds(it) }
+                    ?: DashXLiveNotificationDismissPolicy.DEFAULT
+                else -> DashXLiveNotificationDismissPolicy.DEFAULT
+            }
+        }
         private const val DEFAULT_CHANNEL_ID = "default_dashx_notification_channel"
         private const val DEFAULT_CHANNEL_NAME = "Notifications"
 

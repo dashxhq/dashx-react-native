@@ -24,6 +24,12 @@ const mockNativeModule = {
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
   setNotificationClickListenerReady: jest.fn(),
+  setupLiveNotifications: jest.fn(),
+  startLiveNotification: jest.fn(),
+  updateLiveNotification: jest.fn(),
+  endLiveNotification: jest.fn(),
+  canPostPromotedNotifications: jest.fn(),
+  openPromotedNotificationSettings: jest.fn(),
   addListener: jest.fn(),
   removeListeners: jest.fn(),
 };

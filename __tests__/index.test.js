@@ -24,6 +24,12 @@ const mockNativeModule = {
   requestNotificationPermission: jest.fn(),
   getNotificationPermissionStatus: jest.fn(),
   setNotificationClickListenerReady: jest.fn(),
+  setupLiveNotifications: jest.fn(),
+  startLiveNotification: jest.fn(),
+  updateLiveNotification: jest.fn(),
+  endLiveNotification: jest.fn(),
+  canPostPromotedNotifications: jest.fn(),
+  openPromotedNotificationSettings: jest.fn(),
   addListener: jest.fn(),
   removeListeners: jest.fn(),
 };
@@ -74,7 +80,9 @@ describe('configure', () => {
 
   it('throws if options is not an object', () => {
     expect(() => DashX.configure(null)).toThrow('options must be an object');
-    expect(() => DashX.configure('string')).toThrow('options must be an object');
+    expect(() => DashX.configure('string')).toThrow(
+      'options must be an object'
+    );
   });
 
   it('throws if publicKey is missing', () => {
@@ -400,9 +408,7 @@ describe('setLogLevel', () => {
   });
 
   it('throws if level is not a number', () => {
-    expect(() => DashX.setLogLevel('debug')).toThrow(
-      'level must be a number'
-    );
+    expect(() => DashX.setLogLevel('debug')).toThrow('level must be a number');
   });
 });
 
@@ -472,15 +478,21 @@ describe('uploadAsset', () => {
   });
 
   it('throws if filePath is missing', () => {
-    expect(() => DashX.uploadAsset(null, 'r', 'a')).toThrow('filePath must be a string');
+    expect(() => DashX.uploadAsset(null, 'r', 'a')).toThrow(
+      'filePath must be a string'
+    );
   });
 
   it('throws if resource is missing', () => {
-    expect(() => DashX.uploadAsset('/path', null, 'a')).toThrow('resource must be a string');
+    expect(() => DashX.uploadAsset('/path', null, 'a')).toThrow(
+      'resource must be a string'
+    );
   });
 
   it('throws if attribute is missing', () => {
-    expect(() => DashX.uploadAsset('/path', 'r', null)).toThrow('attribute must be a string');
+    expect(() => DashX.uploadAsset('/path', 'r', null)).toThrow(
+      'attribute must be a string'
+    );
   });
 });
 
@@ -620,7 +632,10 @@ describe('trackNotificationNavigation', () => {
   it('no-ops on Android', () => {
     const { Platform } = require('react-native');
     Platform.OS = 'android';
-    DashX.trackNotificationNavigation({ type: 'deepLink', url: 'https://example.com' });
+    DashX.trackNotificationNavigation({
+      type: 'deepLink',
+      url: 'https://example.com',
+    });
     expect(mockNativeModule.trackNotificationNavigation).not.toHaveBeenCalled();
     Platform.OS = 'ios';
   });
@@ -979,5 +994,157 @@ describe('trackNavigation', () => {
     expect(() => DashX.trackNavigation({ current: {} })).toThrow(
       'navigationRef must be a NavigationContainer ref'
     );
+  });
+});
+
+// --- Live Notifications ---
+describe('Live Notifications', () => {
+  const state = { title: 'Preparing', progress: { current: 25, total: 100 } };
+
+  it('passes a start to native, with missing optional arguments as null', () => {
+    DashX.startLiveNotification(
+      'order_1',
+      { orderNumber: '#1' },
+      state,
+      'Order'
+    );
+    DashX.startLiveNotification('order_2', null, state);
+    expect(mockNativeModule.startLiveNotification.mock.calls).toEqual([
+      ['order_1', { orderNumber: '#1' }, state, 'Order'],
+      ['order_2', {}, state, null],
+    ]);
+  });
+
+  it('refuses an Android start before configure, which would show nothing', async () => {
+    const { Platform } = require('react-native');
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    let unconfigured;
+    jest.isolateModules(() => {
+      unconfigured = require('../index').default;
+    });
+    try {
+      await expect(
+        unconfigured.startLiveNotification('order_1', {}, state)
+      ).rejects.toThrow('call DashX.configure() first');
+      expect(mockNativeModule.startLiveNotification).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = os;
+    }
+  });
+
+  it('passes keys and types trimmed, as DashX stores them', () => {
+    DashX.startLiveNotification(' order_1 ', {}, state, ' Order ');
+    DashX.updateLiveNotification('order_1\n', state);
+    DashX.endLiveNotification('\torder_1', null);
+
+    const [started] = mockNativeModule.startLiveNotification.mock.calls;
+    expect([started[0], started[3]]).toEqual(['order_1', 'Order']);
+    const [updated] = mockNativeModule.updateLiveNotification.mock.calls;
+    const [ended] = mockNativeModule.endLiveNotification.mock.calls;
+    expect([updated[0], ended[0]]).toEqual(['order_1', 'order_1']);
+  });
+
+  it('refuses a key or state DashX would refuse, before calling native', () => {
+    for (const key of [undefined, '', '   ', 'k'.repeat(256), 42]) {
+      expect(() => DashX.startLiveNotification(key, {}, state)).toThrow(
+        'notificationKey must be a string of 1 to 255 characters'
+      );
+    }
+    expect(() => DashX.startLiveNotification('order_1', [], state)).toThrow(
+      'attributes must be an object'
+    );
+    for (const bad of [null, [], 'title']) {
+      expect(() => DashX.updateLiveNotification('order_1', bad)).toThrow(
+        'state must be an object'
+      );
+    }
+    for (const type of [7, '', '  ', 't'.repeat(256)]) {
+      expect(() =>
+        DashX.startLiveNotification('order_1', {}, state, type)
+      ).toThrow('notificationType must be a string of 1 to 255 characters');
+    }
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(() =>
+        DashX.startLiveNotification(
+          'order_1',
+          {},
+          { progress: { current: bad } }
+        )
+      ).toThrow('state.progress.current must hold only finite numbers');
+      expect(() =>
+        DashX.startLiveNotification('order_1', { points: [1, bad] }, state)
+      ).toThrow('attributes.points.1 must hold only finite numbers');
+      expect(() => DashX.endLiveNotification('order_1', { eta: bad })).toThrow(
+        'state.eta must hold only finite numbers'
+      );
+    }
+    expect(mockNativeModule.startLiveNotification).not.toHaveBeenCalled();
+    expect(mockNativeModule.updateLiveNotification).not.toHaveBeenCalled();
+  });
+
+  it('accepts every dismiss policy DashX accepts and nothing else', () => {
+    DashX.endLiveNotification('order_1');
+    DashX.endLiveNotification('order_1', state, { kind: 'IMMEDIATE' });
+    DashX.endLiveNotification('order_1', null, {
+      kind: 'AFTER_SECONDS',
+      afterSeconds: 14400,
+    });
+    expect(mockNativeModule.endLiveNotification.mock.calls).toEqual([
+      ['order_1', null, null],
+      ['order_1', state, { kind: 'IMMEDIATE' }],
+      ['order_1', null, { kind: 'AFTER_SECONDS', afterSeconds: 14400 }],
+    ]);
+
+    const refused = [
+      [
+        { kind: 'LATER' },
+        'kind must be one of DEFAULT, IMMEDIATE, AFTER_SECONDS',
+      ],
+      ['IMMEDIATE', 'kind must be one of'],
+      [{ kind: 'AFTER_SECONDS' }, 'whole number from 1 to 14400'],
+      [
+        { kind: 'AFTER_SECONDS', afterSeconds: 14401 },
+        'whole number from 1 to 14400',
+      ],
+      [
+        { kind: 'AFTER_SECONDS', afterSeconds: 1.5 },
+        'whole number from 1 to 14400',
+      ],
+      [
+        { kind: 'IMMEDIATE', afterSeconds: 30 },
+        'applies only to AFTER_SECONDS',
+      ],
+    ];
+    for (const [policy, message] of refused) {
+      expect(() => DashX.endLiveNotification('order_1', null, policy)).toThrow(
+        message
+      );
+    }
+    expect(mockNativeModule.endLiveNotification).toHaveBeenCalledTimes(3);
+  });
+
+  it('answers promotion questions natively on Android only', async () => {
+    const { Platform } = require('react-native');
+    await expect(DashX.canPostPromotedNotifications()).resolves.toBe(false);
+    await expect(
+      DashX.openPromotedNotificationSettings()
+    ).resolves.toBeUndefined();
+    expect(
+      mockNativeModule.canPostPromotedNotifications
+    ).not.toHaveBeenCalled();
+
+    const os = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      mockNativeModule.canPostPromotedNotifications.mockResolvedValueOnce(true);
+      await expect(DashX.canPostPromotedNotifications()).resolves.toBe(true);
+      DashX.openPromotedNotificationSettings();
+    } finally {
+      Platform.OS = os;
+    }
+    expect(
+      mockNativeModule.openPromotedNotificationSettings
+    ).toHaveBeenCalled();
   });
 });
