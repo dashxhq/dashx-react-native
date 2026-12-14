@@ -232,6 +232,29 @@ export type LiveNotificationDismissPolicy =
   | { kind: 'IMMEDIATE' }
   | { kind: 'AFTER_SECONDS'; afterSeconds: number };
 
+/**
+ * What a user's dismissal of a Live Notification hides on this device: `RUN`, the run dismissed;
+ * `KEY`, every run of its key until DashX ends the key, the hold passes or the user signs out.
+ */
+export type LiveNotificationDismissalScope = 'RUN' | 'KEY';
+
+/** Settings for the run DashX creates when the start is the first of its key; ignored otherwise. */
+export interface LiveNotificationOptions {
+  /** Defaults to `RUN`. */
+  dismissalScope?: LiveNotificationDismissalScope;
+  /**
+   * How long a `KEY` dismissal holds, from 1 to 2592000 seconds (30 days). Only with `KEY`;
+   * 30 days when omitted.
+   */
+  dismissalHoldSeconds?: number;
+}
+
+export interface LiveNotificationDismissedEvent {
+  notificationKey: string;
+  /** The DashX run the card showed, or `null` when DashX had not named it yet. */
+  liveNotificationId: string | null;
+}
+
 export interface DashXInstance {
   /**
    * Initialize the SDK with your public key and optional configuration.
@@ -476,6 +499,9 @@ export interface DashXInstance {
    * Starts a Live Notification on this device, and records it in DashX
    * for the identified user so the server can update and end it.
    *
+   * Shows nothing while the key is dismissed on this device (see `isLiveNotificationDismissed`);
+   * on Android, only while a `KEY` dismissal holds it.
+   *
    * @param notificationType On Android, the type the notification is recorded and rendered as
    *   (default `DashXDefaultActivityAttributes`). iOS always starts
    *   `DashXDefaultActivityAttributes`.
@@ -484,8 +510,17 @@ export interface DashXInstance {
     notificationKey: string,
     attributes: Record<string, unknown> | null,
     state: LiveNotificationState,
-    notificationType?: string
+    notificationType?: string | null,
+    options?: LiveNotificationOptions | null
   ): Promise<{ notificationKey: string }>;
+
+  /**
+   * Whether the user dismissed the key's Live Notification on this device: a `KEY` dismissal
+   * holds it, or the user dismissed its latest run (on Android, until that run ends; on iOS,
+   * until another activity of the key starts, for up to 7 days). `false` before iOS 16.1, and on
+   * Android before `configure`.
+   */
+  isLiveNotificationDismissed(notificationKey: string): Promise<boolean>;
 
   /**
    * Shows a new state on this device only; DashX is not told. Does nothing when no notification
@@ -511,6 +546,15 @@ export interface DashXInstance {
 
   /** Opens Android's setting for promoted Live Notifications. Does nothing on iOS. */
   openPromotedNotificationSettings(): Promise<void>;
+
+  /**
+   * Register a listener for each Live Notification the user dismisses on this device. Dismissals
+   * while no listener is registered are not replayed. Returns a subscription that can be removed
+   * via `.remove()`.
+   */
+  onLiveNotificationDismissed(
+    callback: (event: LiveNotificationDismissedEvent) => void
+  ): EmitterSubscription;
 
   /**
    * Register a listener for links the SDK passes on (iOS only). In apps that

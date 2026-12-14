@@ -290,7 +290,9 @@ internal class NotificationClickDispatcher(
 
 /**
  * Bridges dashx-android's [DashXNotificationListener.onNotificationClicked]
- * hook to JS `DashX.onNotificationClicked(...)`. Registered at process startup
+ * hook to JS `DashX.onNotificationClicked(...)`, and
+ * [DashXNotificationListener.onLiveNotificationDismissed] to JS
+ * `DashX.onLiveNotificationDismissed(...)`. Registered at process startup
  * by [DashXNotificationClickInitProvider] (and idempotently in
  * [DashXReactNativeModuleImpl.initialize]) so taps that arrive before JS
  * registers a listener are buffered in memory and flushed once JS is ready.
@@ -307,6 +309,20 @@ object DashXNotificationClickedListener : DashXNotificationListener {
         action: NavigationAction?,
         actionIdentifier: String?
     ): Boolean = dispatcher.onNotificationClicked(payload, action, actionIdentifier)
+
+    override fun onLiveNotificationDismissed(notificationKey: String, liveNotificationId: String?) {
+        val context = MessageReceivedEventHolder.reactContext ?: return
+        if (!context.hasActiveReactInstance()) return
+        context
+            .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+            .emit(LIVE_NOTIFICATION_DISMISSED_EVENT, liveNotificationDismissedBody(notificationKey, liveNotificationId))
+    }
+
+    internal fun liveNotificationDismissedBody(notificationKey: String, liveNotificationId: String?): WritableMap =
+        WritableFactory.createMap().apply {
+            putString("notificationKey", notificationKey)
+            if (liveNotificationId != null) putString("liveNotificationId", liveNotificationId) else putNull("liveNotificationId")
+        }
 
     fun attach(reactContext: ReactApplicationContext) {
         dispatcher.attach(
@@ -344,4 +360,6 @@ object DashXNotificationClickedListener : DashXNotificationListener {
     fun flushIfReady(reactContext: ReactApplicationContext) {
         dispatcher.flushIfReady(reactContext)
     }
+
+    const val LIVE_NOTIFICATION_DISMISSED_EVENT = "liveNotificationDismissed"
 }

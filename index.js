@@ -60,11 +60,14 @@ function getEventEmitter() {
   return _eventEmitter;
 }
 
-// Mirrors DashX: keys are 1 to 255 characters once trimmed, and a dismissal delay is 1 to 14400
-// seconds (four hours, as long as iOS keeps an ended activity).
+// Mirrors DashX: keys are 1 to 255 characters once trimmed, a dismissal delay is 1 to 14400
+// seconds (four hours, as long as iOS keeps an ended activity), and a dismissal hold is 1 to
+// 2592000 seconds (30 days).
 const MAX_NOTIFICATION_KEY_LENGTH = 255;
 const MAX_DISMISS_AFTER_SECONDS = 14400;
 const DISMISS_POLICY_KINDS = ['DEFAULT', 'IMMEDIATE', 'AFTER_SECONDS'];
+const MAX_DISMISSAL_HOLD_SECONDS = 2592000;
+const DISMISSAL_SCOPES = ['RUN', 'KEY'];
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +134,37 @@ function checkedDismissPolicy(dismissPolicy) {
     );
   }
   return { kind };
+}
+
+function checkedLiveNotificationOptions(options) {
+  if (!isPlainObject(options)) {
+    throw new Error('DashX.startLiveNotification: options must be an object');
+  }
+  const dismissalScope = options.dismissalScope ?? 'RUN';
+  if (!DISMISSAL_SCOPES.includes(dismissalScope)) {
+    throw new Error(
+      `DashX.startLiveNotification: options.dismissalScope must be one of ${DISMISSAL_SCOPES.join(
+        ', '
+      )}`
+    );
+  }
+  const { dismissalHoldSeconds } = options;
+  if (dismissalHoldSeconds == null) return { dismissalScope };
+  if (dismissalScope !== 'KEY') {
+    throw new Error(
+      'DashX.startLiveNotification: options.dismissalHoldSeconds applies only to the KEY dismissal scope'
+    );
+  }
+  if (
+    !Number.isInteger(dismissalHoldSeconds) ||
+    dismissalHoldSeconds < 1 ||
+    dismissalHoldSeconds > MAX_DISMISSAL_HOLD_SECONDS
+  ) {
+    throw new Error(
+      `DashX.startLiveNotification: options.dismissalHoldSeconds must be a whole number from 1 to ${MAX_DISMISSAL_HOLD_SECONDS}`
+    );
+  }
+  return { dismissalScope, dismissalHoldSeconds };
 }
 
 const DashX = {
@@ -418,7 +452,13 @@ const DashX = {
     return getNativeDashX().setupLiveNotifications();
   },
 
-  startLiveNotification(notificationKey, attributes, state, notificationType) {
+  startLiveNotification(
+    notificationKey,
+    attributes,
+    state,
+    notificationType,
+    options
+  ) {
     const key = requireNotificationKey(
       'startLiveNotification',
       notificationKey
@@ -442,6 +482,8 @@ const DashX = {
         );
       }
     }
+    const checkedOptions =
+      options == null ? null : checkedLiveNotificationOptions(options);
     // Android shows no Live Notification before configure() and reports nothing; iOS shows the card and
     // reports it once configured.
     if (Platform.OS === 'android' && !_configured) {
@@ -455,8 +497,17 @@ const DashX = {
       key,
       attributes || {},
       state,
-      type
+      type,
+      checkedOptions
     );
+  },
+
+  isLiveNotificationDismissed(notificationKey) {
+    const key = requireNotificationKey(
+      'isLiveNotificationDismissed',
+      notificationKey
+    );
+    return getNativeDashX().isLiveNotificationDismissed(key);
   },
 
   updateLiveNotification(notificationKey, state) {
@@ -486,6 +537,15 @@ const DashX = {
   openPromotedNotificationSettings() {
     if (Platform.OS !== 'android') return Promise.resolve();
     return getNativeDashX().openPromotedNotificationSettings();
+  },
+
+  onLiveNotificationDismissed(callback) {
+    if (typeof callback !== 'function') {
+      throw new Error(
+        'DashX.onLiveNotificationDismissed: callback must be a function'
+      );
+    }
+    return getEventEmitter().addListener('liveNotificationDismissed', callback);
   },
 
   onLinkReceived(callback) {

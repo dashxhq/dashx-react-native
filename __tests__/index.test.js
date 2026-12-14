@@ -26,6 +26,7 @@ const mockNativeModule = {
   setNotificationClickListenerReady: jest.fn(),
   setupLiveNotifications: jest.fn(),
   startLiveNotification: jest.fn(),
+  isLiveNotificationDismissed: jest.fn(),
   updateLiveNotification: jest.fn(),
   endLiveNotification: jest.fn(),
   canPostPromotedNotifications: jest.fn(),
@@ -1010,9 +1011,87 @@ describe('Live Notifications', () => {
     );
     DashX.startLiveNotification('order_2', null, state);
     expect(mockNativeModule.startLiveNotification.mock.calls).toEqual([
-      ['order_1', { orderNumber: '#1' }, state, 'Order'],
-      ['order_2', {}, state, null],
+      ['order_1', { orderNumber: '#1' }, state, 'Order', null],
+      ['order_2', {}, state, null, null],
     ]);
+  });
+
+  it('accepts every start option DashX accepts and nothing else', () => {
+    DashX.startLiveNotification('order_1', {}, state, null, {});
+    DashX.startLiveNotification('order_1', {}, state, null, {
+      dismissalScope: 'KEY',
+    });
+    DashX.startLiveNotification('order_1', {}, state, undefined, {
+      dismissalScope: 'KEY',
+      dismissalHoldSeconds: 2592000,
+    });
+    DashX.startLiveNotification('order_1', {}, state, null, {
+      dismissalScope: 'RUN',
+      dismissalHoldSeconds: null,
+    });
+    expect(
+      mockNativeModule.startLiveNotification.mock.calls.map((call) => call[4])
+    ).toEqual([
+      { dismissalScope: 'RUN' },
+      { dismissalScope: 'KEY' },
+      { dismissalScope: 'KEY', dismissalHoldSeconds: 2592000 },
+      { dismissalScope: 'RUN' },
+    ]);
+
+    const refused = [
+      ['KEY', 'options must be an object'],
+      [[], 'options must be an object'],
+      [{ dismissalScope: 'key' }, 'dismissalScope must be one of RUN, KEY'],
+      [
+        { dismissalHoldSeconds: 60 },
+        'dismissalHoldSeconds applies only to the KEY dismissal scope',
+      ],
+      [
+        { dismissalScope: 'RUN', dismissalHoldSeconds: 60 },
+        'dismissalHoldSeconds applies only to the KEY dismissal scope',
+      ],
+      ...[0, 2592001, 1.5, '60', NaN].map((dismissalHoldSeconds) => [
+        { dismissalScope: 'KEY', dismissalHoldSeconds },
+        'dismissalHoldSeconds must be a whole number from 1 to 2592000',
+      ]),
+    ];
+    for (const [options, message] of refused) {
+      expect(() =>
+        DashX.startLiveNotification('order_1', {}, state, null, options)
+      ).toThrow(message);
+    }
+    expect(mockNativeModule.startLiveNotification).toHaveBeenCalledTimes(4);
+  });
+
+  it('asks native whether a trimmed key is dismissed', async () => {
+    mockNativeModule.isLiveNotificationDismissed.mockResolvedValueOnce(true);
+    await expect(DashX.isLiveNotificationDismissed(' order_1 ')).resolves.toBe(
+      true
+    );
+    expect(mockNativeModule.isLiveNotificationDismissed).toHaveBeenCalledWith(
+      'order_1'
+    );
+    for (const key of [undefined, '', 'k'.repeat(256)]) {
+      expect(() => DashX.isLiveNotificationDismissed(key)).toThrow(
+        'notificationKey must be a string of 1 to 255 characters'
+      );
+    }
+    expect(mockNativeModule.isLiveNotificationDismissed).toHaveBeenCalledTimes(
+      1
+    );
+  });
+
+  it('registers a listener for liveNotificationDismissed events', () => {
+    expect(() => DashX.onLiveNotificationDismissed('not a function')).toThrow(
+      'callback must be a function'
+    );
+    const callback = jest.fn();
+    const subscription = DashX.onLiveNotificationDismissed(callback);
+    expect(mockAddListener).toHaveBeenCalledWith(
+      'liveNotificationDismissed',
+      callback
+    );
+    expect(subscription).toBeDefined();
   });
 
   it('refuses an Android start before configure, which would show nothing', async () => {
