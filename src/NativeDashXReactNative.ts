@@ -45,8 +45,10 @@ export interface Spec extends TurboModule {
     notificationKey: string,
     attributes: Object,
     state: Object,
-    notificationType: string | null
+    notificationType: string | null,
+    options: Object | null
   ): Promise<Object>;
+  isLiveNotificationDismissed(notificationKey: string): Promise<boolean>;
   updateLiveNotification(notificationKey: string, state: Object): Promise<void>;
   endLiveNotification(
     notificationKey: string,

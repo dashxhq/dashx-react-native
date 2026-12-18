@@ -91,8 +91,12 @@ class DashXReactNativeModule(reactContext: ReactApplicationContext) :
         attributes: ReadableMap,
         state: ReadableMap,
         notificationType: String?,
+        options: ReadableMap?,
         promise: Promise
-    ) = impl.startLiveNotification(notificationKey, attributes, state, notificationType, promise)
+    ) = impl.startLiveNotification(notificationKey, attributes, state, notificationType, options, promise)
+
+    override fun isLiveNotificationDismissed(notificationKey: String, promise: Promise) =
+        impl.isLiveNotificationDismissed(notificationKey, promise)
 
     override fun updateLiveNotification(notificationKey: String, state: ReadableMap, promise: Promise) =
         impl.updateLiveNotification(notificationKey, state, promise)

@@ -18,6 +18,8 @@ import com.dashx.android.DashXLog
 import com.dashx.android.DashXLog.LogLevel
 import com.dashx.android.data.Asset
 import com.dashx.android.push.DashXLiveNotificationDismissPolicy
+import com.dashx.android.push.DashXLiveNotificationDismissalScope
+import com.dashx.android.push.DashXLiveNotificationOptions
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.PermissionAwareActivity
 import com.facebook.react.modules.core.PermissionListener
@@ -476,11 +478,22 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
         attributes: ReadableMap?,
         state: ReadableMap,
         notificationType: String?,
+        options: ReadableMap?,
         promise: Promise
     ) {
         val stateJson = convertMapToJson(state) ?: JsonObject(emptyMap())
-        DashX.startLiveNotification(notificationKey, notificationType ?: DEFAULT_NOTIFICATION_TYPE, stateJson, convertMapToJson(attributes))
+        DashX.startLiveNotification(
+            notificationKey,
+            notificationType ?: DEFAULT_NOTIFICATION_TYPE,
+            stateJson,
+            convertMapToJson(attributes),
+            liveNotificationOptions(options)
+        )
         promise.resolve(WritableFactory.createMap().apply { putString("notificationKey", notificationKey) })
+    }
+
+    fun isLiveNotificationDismissed(notificationKey: String, promise: Promise) {
+        promise.resolve(DashX.isLiveNotificationDismissed(notificationKey))
     }
 
     fun updateLiveNotification(notificationKey: String, state: ReadableMap, promise: Promise) {
@@ -519,6 +532,16 @@ class DashXReactNativeModuleImpl(private val reactContext: ReactApplicationConte
                 else -> DashXLiveNotificationDismissPolicy.DEFAULT
             }
         }
+
+        internal fun liveNotificationOptions(options: ReadableMap?): DashXLiveNotificationOptions {
+            if (options == null) return DashXLiveNotificationOptions.DEFAULT
+            val scope = when (options.getStringIfPresent("dismissalScope")) {
+                "KEY" -> DashXLiveNotificationDismissalScope.KEY
+                else -> DashXLiveNotificationDismissalScope.RUN
+            }
+            return DashXLiveNotificationOptions(scope, options.getIntIfPresent("dismissalHoldSeconds"))
+        }
+
         private const val DEFAULT_CHANNEL_ID = "default_dashx_notification_channel"
         private const val DEFAULT_CHANNEL_NAME = "Notifications"
 

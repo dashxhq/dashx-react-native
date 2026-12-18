@@ -2,6 +2,22 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Required upgrade steps
+
+1. **Bump dashx-ios and dashx-android to their releases with dismissal holds** (the versions after 1.9.0). The bridge calls `DashXLiveNotifications.isHeld(notificationKey:)`, `DashXLiveNotifications.isDismissed(notificationKey:)`, `DashXLiveNotifications.dismissals()`, `DashX.isLiveNotificationDismissed` and `DashXLiveNotificationOptions`, which 1.9.0 lacks.
+
+### Added
+
+- **Dismissals that hold a Live Notification key.** `DashX.startLiveNotification(notificationKey, attributes, state, notificationType?, options?)` takes `options.dismissalScope` (`'RUN'`, the default, or `'KEY'`) and `options.dismissalHoldSeconds` (1 to 2592000, only with `'KEY'`), which DashX applies to the run it creates. Once the user dismisses a `KEY` run, no run of its key shows on the device until DashX ends the key, the hold passes (30 days by default) or the user signs out. The options are checked before the native call, as the dismiss policy is. Existing calls are unchanged.
+- `DashX.isLiveNotificationDismissed(notificationKey)` resolves whether the user dismissed the key's Live Notification on this device.
+- `DashX.onLiveNotificationDismissed(callback)` receives `{ notificationKey, liveNotificationId }` for each Live Notification the user dismisses.
+
+### Changed
+
+- `startLiveNotification` shows nothing for a key a `KEY` dismissal holds, and resolves as before; on iOS it requests no activity. A start for a key already running still brings that card to the new state.
+
 ## [1.8.0] - 2026-12-12
 
 ### Required upgrade steps
