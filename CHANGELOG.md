@@ -4,9 +4,11 @@ All notable changes to `@dashx/react-native` are documented in this file. Format
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-21
+
 ### Required upgrade steps
 
-1. **Bump dashx-ios and dashx-android to their releases with dismissal holds** (the versions after 1.9.0). The bridge calls `DashXLiveNotifications.isHeld(notificationKey:)`, `DashXLiveNotifications.isDismissed(notificationKey:)`, `DashXLiveNotifications.dismissals()`, `DashX.isLiveNotificationDismissed` and `DashXLiveNotificationOptions`, which 1.9.0 lacks.
+1. **Bump dashx-ios and dashx-android to 1.10.0.** In the Podfile, point `DashX/SDK` and `DashX/WidgetAttributes` at the `1.10.0` tag; the podspec now requires it, and `com.dashx:dashx-android:1.10.0` comes in through Gradle. The bridge calls `DashXLiveNotifications.end`, `isHeld(notificationKey:)`, `isDismissed(notificationKey:)` and `dismissals()` on iOS, and `DashX.isLiveNotificationDismissed` and `DashXLiveNotificationOptions` on Android, none of which the native 1.9.0 releases have.
 
 ### Added
 
