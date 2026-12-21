@@ -441,12 +441,7 @@ class DashXReactNative: RCTEventEmitter {
         }
         let policy = Self.dismissalPolicy(dismissPolicy as? NSDictionary)
         Task {
-            if #available(iOS 16.2, *) {
-                let content = contentState.map { ActivityContent(state: $0, staleDate: nil) }
-                await activity.end(content, dismissalPolicy: policy)
-            } else {
-                await activity.end(using: contentState, dismissalPolicy: policy)
-            }
+            await DashXLiveNotifications.end(activity, state: contentState, dismissalPolicy: policy)
             resolve(nil)
         }
     }

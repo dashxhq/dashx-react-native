@@ -18,6 +18,10 @@ All notable changes to `@dashx/react-native` are documented in this file. Format
 
 - `startLiveNotification` shows nothing for a key a `KEY` dismissal holds, and resolves as before; on iOS it requests no activity. A start for a key already running still brings that card to the new state.
 
+### Fixed
+
+- **On iOS, a card `endLiveNotification` removes is no longer reported as dismissed by the user.** The bridge ended the activity itself, and ActivityKit reports an `IMMEDIATE` end exactly as a swipe, so DashX stopped updating that run on the device and a `KEY` run held its key. It now ends the card through `DashXLiveNotifications.end`.
+
 ## [1.8.0] - 2026-12-12
 
 ### Required upgrade steps
