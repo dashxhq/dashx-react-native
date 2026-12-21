@@ -69,7 +69,9 @@ RCT_EXTERN_METHOD(setNotificationClickListenerReady:(BOOL)ready);
 
 RCT_EXTERN_METHOD(setupLiveNotifications:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
-RCT_EXTERN_METHOD(startLiveNotification:(NSString *)notificationKey attributes:(NSDictionary *)attributes state:(NSDictionary *)state notificationType:(id _Nullable)notificationType resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+RCT_EXTERN_METHOD(startLiveNotification:(NSString *)notificationKey attributes:(NSDictionary *)attributes state:(NSDictionary *)state notificationType:(id _Nullable)notificationType options:(id _Nullable)options resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
+
+RCT_EXTERN_METHOD(isLiveNotificationDismissed:(NSString *)notificationKey resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 
 RCT_EXTERN_METHOD(updateLiveNotification:(NSString *)notificationKey state:(NSDictionary *)state resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject);
 

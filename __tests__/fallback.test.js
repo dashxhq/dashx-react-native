@@ -26,6 +26,7 @@ const mockNativeModule = {
   setNotificationClickListenerReady: jest.fn(),
   setupLiveNotifications: jest.fn(),
   startLiveNotification: jest.fn(),
+  isLiveNotificationDismissed: jest.fn(),
   updateLiveNotification: jest.fn(),
   endLiveNotification: jest.fn(),
   canPostPromotedNotifications: jest.fn(),
@@ -71,6 +72,25 @@ describe('NativeModules fallback', () => {
     expect(mockNativeModule.configure).toHaveBeenCalledWith({
       publicKey: 'pk_test',
     });
+  });
+
+  it('passes start options and dismissal checks to the fallback module', async () => {
+    DashX.startLiveNotification('order_1', null, {}, null, {
+      dismissalScope: 'KEY',
+      dismissalHoldSeconds: 60,
+    });
+    expect(mockNativeModule.startLiveNotification).toHaveBeenCalledWith(
+      'order_1',
+      {},
+      {},
+      null,
+      { dismissalScope: 'KEY', dismissalHoldSeconds: 60 }
+    );
+
+    mockNativeModule.isLiveNotificationDismissed.mockResolvedValueOnce(false);
+    await expect(DashX.isLiveNotificationDismissed('order_1')).resolves.toBe(
+      false
+    );
   });
 
   it('calls track on the fallback module', () => {

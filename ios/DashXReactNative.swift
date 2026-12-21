@@ -13,6 +13,7 @@ class DashXReactNative: RCTEventEmitter {
         DashX.linkHandler = { url in
             DashXEventEmitter.instance.dispatch(name: "linkReceived", body: url.absoluteString)
         }
+        _ = Self.liveNotificationDismissalsObserved
     }
 
     override static func requiresMainQueueSetup() -> Bool {
@@ -20,7 +21,7 @@ class DashXReactNative: RCTEventEmitter {
     }
 
     override func supportedEvents() -> [String] {
-        return ["messageReceived", "linkReceived", "notificationClicked"]
+        return ["messageReceived", "linkReceived", "notificationClicked", "liveNotificationDismissed"]
     }
 
     override func startObserving() {
@@ -328,8 +329,9 @@ class DashXReactNative: RCTEventEmitter {
 
     /// Activities started here use `DashXDefaultActivityAttributes`, the type the app's widget
     /// renders and DashX starts by push, so `notificationType` applies on Android only.
-    @objc(startLiveNotification:attributes:state:notificationType:resolve:reject:)
-    func startLiveNotification(_ notificationKey: String, attributes: NSDictionary, state: NSDictionary, notificationType: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    /// A key the user dismissed on this device gets no new activity; a running one still takes the state.
+    @objc(startLiveNotification:attributes:state:notificationType:options:resolve:reject:)
+    func startLiveNotification(_ notificationKey: String, attributes: NSDictionary, state: NSDictionary, notificationType: Any?, options: Any?, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         guard #available(iOS 16.1, *) else {
             reject("EUNSUPPORTED", "Live Notifications need iOS 16.1 or later", nil)
             return
@@ -353,6 +355,10 @@ class DashXReactNative: RCTEventEmitter {
                 }
                 return
             }
+            if DashXLiveNotifications.isHeld(notificationKey: notificationKey) {
+                resolve(["notificationKey": notificationKey])
+                return
+            }
             let activity: Activity<DashXDefaultActivityAttributes>
             if #available(iOS 16.2, *) {
                 activity = try Activity.request(
@@ -363,11 +369,26 @@ class DashXReactNative: RCTEventEmitter {
             } else {
                 activity = try Activity.request(attributes: activityAttributes, contentState: contentState, pushType: .token)
             }
-            DashXLiveNotifications.track(notificationKey: notificationKey, activity: activity)
+            let options = options as? NSDictionary
+            DashXLiveNotifications.track(
+                notificationKey: notificationKey,
+                activity: activity,
+                dismissalScope: (options?["dismissalScope"] as? String) == "KEY" ? .key : .run,
+                dismissalHoldSeconds: (options?["dismissalHoldSeconds"] as? NSNumber)?.intValue
+            )
             resolve(["notificationKey": notificationKey])
         } catch {
             reject("EUNSPECIFIED", error.localizedDescription, error)
         }
+    }
+
+    @objc(isLiveNotificationDismissed:resolve:reject:)
+    func isLiveNotificationDismissed(_ notificationKey: String, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+        guard #available(iOS 16.1, *) else {
+            resolve(false)
+            return
+        }
+        resolve(DashXLiveNotifications.isDismissed(notificationKey: notificationKey))
     }
 
     /// Changes the activity on this device only; does nothing when none with the key is running.
@@ -420,12 +441,7 @@ class DashXReactNative: RCTEventEmitter {
         }
         let policy = Self.dismissalPolicy(dismissPolicy as? NSDictionary)
         Task {
-            if #available(iOS 16.2, *) {
-                let content = contentState.map { ActivityContent(state: $0, staleDate: nil) }
-                await activity.end(content, dismissalPolicy: policy)
-            } else {
-                await activity.end(using: contentState, dismissalPolicy: policy)
-            }
+            await DashXLiveNotifications.end(activity, state: contentState, dismissalPolicy: policy)
             resolve(nil)
         }
     }
@@ -440,6 +456,18 @@ class DashXReactNative: RCTEventEmitter {
     func openPromotedNotificationSettings(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
         resolve(nil)
     }
+
+    private static let liveNotificationDismissalsObserved: Void = {
+        guard #available(iOS 16.1, *) else { return }
+        Task {
+            for await dismissal in DashXLiveNotifications.dismissals() {
+                DashXEventEmitter.instance.dispatch(name: "liveNotificationDismissed", body: [
+                    "notificationKey": dismissal.notificationKey,
+                    "liveNotificationId": dismissal.liveNotificationId ?? NSNull(),
+                ] as [String: Any])
+            }
+        }
+    }()
 
     /// Checks first: `data(withJSONObject:)` raises an Objective-C exception, which Swift cannot
     /// catch, for a value JSON cannot hold, such as the NaN the New Architecture passes through.
