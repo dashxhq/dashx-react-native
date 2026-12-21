@@ -2,8 +2,6 @@
 
 All notable changes to `@dashx/react-native` are documented in this file. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
-
 ## [1.9.0] - 2026-12-21
 
 ### Required upgrade steps
